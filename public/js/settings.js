@@ -21,6 +21,8 @@ const names = { default: 'Predefinito', sand: 'Sabbia', sage: 'Salvia', sky: 'Ci
 $('email').textContent = me.email;
 form.nickname.value = me.nickname;
 form.textSize.value = me.textSize;
+form.searchable.checked = me.searchable;
+form.readReceipts.checked = me.readReceipts;
 $('backgrounds').append(...Object.entries(names).map(([value, label]) => {
   const swatch = el('span', { className: 'swatch' });
   swatch.dataset.background = value;
@@ -44,6 +46,7 @@ form.onsubmit = async (e) => {
   try {
     await api('/me', { method: 'PATCH', body: {
       nickname: form.nickname.value, textSize: form.textSize.value, chatBackground: background(),
+      searchable: form.searchable.checked, readReceipts: form.readReceipts.checked,
     } });
     setStatus('Impostazioni salvate.');
   } catch (err) { setStatus(err.message, true); }

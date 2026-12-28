@@ -22,9 +22,11 @@
     <label id="search-field" hidden>Cerca <input id="search" type="search" autocomplete="off"></label>
     <ul id="friends" class="rows"></ul></section>
   <form method="dialog" id="add" class="card">
-    <h2>Aggiungi un amico</h2>
-    <label>Email o nickname <input name="user" required maxlength="254" autocapitalize="none"></label>
-    <button class="primary">Invia richiesta</button>
+    <h2>Trova un amico</h2>
+    <label>Nickname o email <input name="user" required maxlength="254" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="@nickname"></label>
+    <p class="muted">Bastano le prime lettere del nickname: @te trova tutti quelli che iniziano per "te". L'email va scritta per intero.</p>
+    <ul id="found" class="rows" aria-live="polite"></ul>
+    <button class="primary" id="add-submit">Cerca</button>
   </form>
   <section class="card" id="outgoing-card" hidden><h2>Richieste inviate</h2><ul id="outgoing" class="rows"></ul></section>
 </main>

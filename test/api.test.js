@@ -209,6 +209,46 @@ test('impostazioni: nickname, testo e sfondo', async () => {
   assert.equal((await u.call('PATCH', '/api/me', { nickname: 'ａｄｍｉｎ' })).status, 409, 'imitazione di admin');
 });
 
+test('nickname: unico anche con maiuscole, larghezze, spazi e registrazioni simultanee', async () => {
+  const { body } = await identityFor(PASSWORD);
+  const post = (mail, nickname) => new Client().call('POST', '/api/register', { email: email(mail), nickname, ...body });
+  assert.equal((await post('unico', `Tè Verde ${run}`)).status, 201);
+  for (const [i, same] of [`tè verde ${run}`, `TÈ VERDE ${run}`, `Te\u0300 Verde ${run}`, `Tè   Verde ${run}`, `Ｔè\u00a0Verde ${run} `].entries()) {
+    assert.equal((await post(`unico-${i}`, same)).status, 409, same);
+  }
+  const race = await Promise.all(Array.from({ length: 6 }, (_, i) => post(`gara-${i}`, i % 2 ? nick('gara') : nick('GARA'))));
+  assert.deepEqual(race.map((r) => r.status).sort(), [201, 409, 409, 409, 409, 409]);
+  const u = await register('unico-altro');
+  assert.equal((await u.call('PATCH', '/api/me', { nickname: `TÈ verde ${run}` })).status, 409);
+  assert.equal((await admin.call('POST', '/api/admin/users', { email: email('unico-admin'), nickname: `tè verde ${run}`, ...await temporary(PASSWORD) })).status, 409);
+});
+
+test('ricerca: per inizio del nickname, rispettando chi non vuole comparire', async () => {
+  const [me, a, b, hidden] = await registerAll('cercatore', 'tex1', 'tex2', 'tex3');
+  const rename = (u, n) => u.ok('PATCH', '/api/me', { nickname: `${n}_${run}` });
+  await Promise.all([rename(a, 'Tex%uno'), rename(b, 'tex%due'), rename(hidden, 'tex%tre')]);
+  await hidden.ok('PATCH', '/api/me', { searchable: false });
+  assert.equal((await hidden.ok('GET', '/api/me')).searchable, false);
+  const find = async (q, who = me) => (await who.ok('GET', `/api/users/search?q=${encodeURIComponent(q)}`)).users;
+  const names = async (...args) => (await find(...args)).map((u) => u.nickname);
+  assert.deepEqual(await names('@TEX%'), [`tex%due_${run}`, `Tex%uno_${run}`]);
+  assert.deepEqual(await names('tex%t'), [], 'nascosto: niente ricerca parziale');
+  assert.deepEqual(await names(`@tex%tre_${run}`), [`tex%tre_${run}`], 'nascosto: solo nickname completo');
+  assert.deepEqual(await names('tex%', a), [`tex%due_${run}`], 'non trova sé stessi');
+  assert.deepEqual(await names('%%'), [], 'nessun carattere jolly');
+  assert.deepEqual(await names(email('tex1')), [], "l'email non è cercabile");
+  assert.deepEqual(Object.keys((await find('tex%'))[0]).sort(), ['friendshipId', 'nickname', 'state']);
+  for (const bad of ['', '@', '@t']) assert.equal((await me.call('GET', `/api/users/search?q=${bad}`)).status, 400);
+  assert.equal((await me.call('PATCH', '/api/me', { searchable: 'no' })).status, 400);
+
+  await me.ok('POST', '/api/friends', { user: `@tex%tre_${run}` });
+  assert.equal((await find(`tex%tre_${run}`))[0].state, 'outgoing');
+  const [incoming] = await find(nick('cercatore'), hidden);
+  assert.equal(incoming.state, 'incoming');
+  await hidden.ok('POST', `/api/friends/${incoming.friendshipId}/accept`);
+  assert.equal((await find(`tex%tre_${run}`))[0].state, 'friend');
+});
+
 test('amministrazione: crea ed elimina utenti, sempre almeno un admin', async () => {
   const me = await admin.ok('GET', '/api/me');
   const { id } = await admin.ok('POST', '/api/admin/users', { email: email('sara'), nickname: nick('sara'), ...await temporary(PASSWORD) });
@@ -502,6 +542,48 @@ test('notifiche push: iscrizione e riassunto dei messaggi non letti', async () =
   assert.equal((await b.ok('GET', '/api/push/unread')).count, 0);
 });
 
+test('conferme di lettura: chi le disattiva non rivela nulla, ma i suoi non letti funzionano', async () => {
+  const [a, b, d] = await registerAll('lett1', 'lett2', 'lett3');
+  await befriend(a, b);
+  await befriend(a, d);
+  const chat = await a.session.createGroup('Letture', [b.id, d.id]);
+  await Promise.all([b.session.load(), d.session.load()]);
+  const seen = async (viewer, who) => (await viewer.session.load()).find((x) => x.id === chat).members.find((m) => m.id === who.id).lastRead;
+  const readAll = (u) => u.ok('POST', `/api/conversations/${chat}/read`);
+  const first = await a.session.send(chat, 'primo');
+  await readAll(b);
+  assert.equal(await seen(a, b), first.id);
+
+  await b.ok('PATCH', '/api/me', { readReceipts: false });
+  const second = await a.session.send(chat, 'secondo');
+  const abort = new AbortController();
+  const listen = async (u) => {
+    const res = await fetch(`${BASE}/api/events`, { headers: { Cookie: u.cookie }, signal: abort.signal });
+    const log = { text: '' };
+    (async () => { for await (const part of res.body.pipeThrough(new TextDecoderStream())) log.text += part; })().catch(() => {});
+    return log;
+  };
+  const [logA, logB] = await Promise.all([listen(a), listen(b)]);
+  await readAll(b);
+  await readAll(d);
+  for (let i = 0; i < 50 && !logA.text.includes(`"userId":${d.id}`); i++) await new Promise((r) => setTimeout(r, 100));
+  abort.abort();
+  assert.ok(logA.text.includes(`"userId":${d.id}`), 'la lettura di chi le tiene attive arriva');
+  assert.ok(!logA.text.includes(`"userId":${b.id}`), 'nessun evento per chi le ha disattivate');
+  assert.ok(logB.text.includes(`"userId":${b.id}`), 'i propri dispositivi restano allineati');
+  assert.equal(await seen(a, b), first.id, 'gli altri vedono solo la lettura precedente');
+  assert.equal(await seen(a, d), second.id);
+  assert.equal(await seen(b, b), second.id);
+  assert.equal((await b.session.load()).find((x) => x.id === chat).unread, 0);
+
+  await b.ok('PATCH', '/api/me', { readReceipts: true });
+  assert.equal(await seen(a, b), first.id, 'riattivarle non rivela le letture passate');
+  const third = await a.session.send(chat, 'terzo');
+  await readAll(b);
+  assert.equal(await seen(a, b), third.id);
+  assert.equal((await a.call('PATCH', '/api/me', { readReceipts: 1 })).status, 400);
+});
+
 /* ---------- Password e recupero ---------- */
 
 test('cambio password: i messaggi restano leggibili e le altre sessioni si chiudono', async () => {
@@ -674,7 +756,7 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['PUT', '/me/keys'], ['PUT', '/me/recovery'],
     ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
     ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout'],
-    ['GET', '/push'], ['PUT', '/push'], ['DELETE', '/push'], ['GET', '/push/unread']];
+    ['GET', '/push'], ['PUT', '/push'], ['DELETE', '/push'], ['GET', '/push/unread'], ['GET', '/users/search?q=te']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
     ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1'], ['DELETE', '/conversations/1?scope=all']]);
   const adminOnly = [['GET', '/admin/overview'], ['PATCH', '/admin/settings'], ['PATCH', '/admin/users/1'], ['POST', '/admin/users/1/logout'], ['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],

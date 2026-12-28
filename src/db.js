@@ -44,6 +44,10 @@ export const migrate = () => transaction((q) => q(`
   ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key text;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password boolean NOT NULL DEFAULT false;
 
+  -- Privacy: comparire nelle ricerche parziali e far sapere agli altri quando si legge.
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS searchable boolean NOT NULL DEFAULT true;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS read_receipts boolean NOT NULL DEFAULT true;
+
   CREATE TABLE IF NOT EXISTS server_secret (id boolean PRIMARY KEY DEFAULT true CHECK (id), value text NOT NULL);
   INSERT INTO server_secret (value) VALUES (gen_random_uuid()::text || gen_random_uuid()::text) ON CONFLICT DO NOTHING;
 
@@ -114,6 +118,15 @@ export const migrate = () => transaction((q) => q(`
   );
   -- Chat eliminata "solo per me": i messaggi condivisi fino a questo id non sono più visibili.
   ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS cleared_id integer NOT NULL DEFAULT 0;
+  -- last_read_id serve solo a chi legge, per contare i non letti. shared_read_id è ciò che vedono gli altri:
+  -- resta fermo per chi ha disattivato le conferme di lettura.
+  DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema() AND table_name = 'conversation_members' AND column_name = 'shared_read_id') THEN
+      ALTER TABLE conversation_members ADD COLUMN shared_read_id integer NOT NULL DEFAULT 0;
+      UPDATE conversation_members SET shared_read_id = last_read_id;
+    END IF;
+  END $$;
   CREATE INDEX IF NOT EXISTS conversation_members_user ON conversation_members (user_id);
   -- La chiave della chat, cifrata una volta per ogni membro.
   CREATE TABLE IF NOT EXISTS conversation_keys (
@@ -166,6 +179,7 @@ export const migrate = () => transaction((q) => q(`
           AND m.recipient_id = u.id AND m.read_at IS NOT NULL AND m.owner_id IS NULL), 0)
         FROM conversations c JOIN users u ON u.id IN (c.user_a, c.user_b)
         ON CONFLICT DO NOTHING;
+      UPDATE conversation_members SET shared_read_id = last_read_id;
       ALTER TABLE messages DROP COLUMN recipient_id, DROP COLUMN read_at;
     END IF;
   END $$;

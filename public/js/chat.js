@@ -118,7 +118,8 @@ function footer(m) {
   if (m.imported) state = ' · Importato';
   else if (m.mine) {
     const others = chatOf(current)?.members.filter((x) => x.id !== me.id) || [];
-    state = others.length && others.every((x) => x.lastRead >= m.id) ? ' · Letto' : ' · Inviato';
+    const readers = others.filter((x) => x.lastRead >= m.id).length;
+    state = !readers ? ' · ✓ Inviato' : readers === others.length ? ' · ✓✓ Letto' : ` · ✓✓ Letto da ${readers} su ${others.length}`;
   }
   return [m.edited ? el('span', { className: 'edited' }, 'modificato') : '',
     time.format(new Date(m.createdAt)) + state + (m.legacy ? ' · Non cifrato' : '')];

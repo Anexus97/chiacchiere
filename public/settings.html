@@ -30,6 +30,12 @@
       <label class="inline"><input type="radio" name="chatBackground" value="custom"> Colore a scelta <input type="color" id="custom" value="#c8d6e5" aria-label="Colore a scelta"></label>
     </fieldset>
     <div id="preview" class="messages preview" aria-hidden="true"><div class="bubble">Ciao, come va?</div><div class="bubble mine">Tutto bene!</div></div>
+    <fieldset><legend>Privacy</legend>
+      <label class="inline"><input type="checkbox" name="searchable"> Fammi trovare nelle ricerche</label>
+      <p class="muted">Se la togli, ti trova solo chi scrive il tuo nickname completo o la tua email.</p>
+      <label class="inline"><input type="checkbox" name="readReceipts"> Fai sapere quando ho letto i messaggi</label>
+      <p class="muted">Se la togli, gli altri vedono solo "Inviato". Vale per i messaggi che leggi da quel momento in poi.</p>
+    </fieldset>
     <p id="status" role="status"></p>
     <button class="primary">Salva</button>
   </form>

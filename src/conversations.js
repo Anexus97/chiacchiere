@@ -146,9 +146,10 @@ router.get('/conversations', async (req, res) => {
      WHERE me.user_id = $1 AND ${ACCESS}`, [me]);
   const ids = chats.map((c) => c.id);
   const members = await query(
-    `SELECT m.conversation_id, u.id, u.nickname, u.public_key AS "publicKey", m.is_admin AS "isAdmin", m.last_read_id AS "lastRead"
+    `SELECT m.conversation_id, u.id, u.nickname, u.public_key AS "publicKey", m.is_admin AS "isAdmin",
+       CASE WHEN m.user_id = $2 THEN m.last_read_id ELSE m.shared_read_id END AS "lastRead"
      FROM conversation_members m JOIN users u ON u.id = m.user_id
-     WHERE m.conversation_id = ANY($1::int[]) ORDER BY lower(u.nickname)`, [ids]);
+     WHERE m.conversation_id = ANY($1::int[]) ORDER BY lower(u.nickname)`, [ids, me]);
   const keys = await query(
     `SELECT conversation_id, epoch, wrapped, sender_id AS "senderId", sender_key AS "senderKey"
      FROM conversation_keys WHERE user_id = $1 AND conversation_id = ANY($2::int[])`, [me, ids]);
@@ -180,9 +181,9 @@ async function addMembers(q, conversationId, adderId, userIds) {
   const notReady = allowed.filter((u) => !u.ready).map((u) => u.nickname);
   if (notReady.length) fail(409, `Deve prima accedere alla nuova versione dell'app: ${notReady.join(', ')}.`);
   await q(
-    `INSERT INTO conversation_members (conversation_id, user_id, joined_epoch, last_read_id)
-     SELECT c.id, u, c.epoch + 1, coalesce((SELECT max(id) FROM messages WHERE conversation_id = c.id), 0)
-     FROM conversations c, unnest($2::int[]) u WHERE c.id = $1 ON CONFLICT DO NOTHING`, [conversationId, userIds]);
+    `INSERT INTO conversation_members (conversation_id, user_id, joined_epoch, last_read_id, shared_read_id)
+     SELECT c.id, u, c.epoch + 1, x.id, x.id
+     FROM conversations c, unnest($2::int[]) u, (SELECT coalesce(max(id), 0) AS id FROM messages WHERE conversation_id = $1) x WHERE c.id = $1 ON CONFLICT DO NOTHING`, [conversationId, userIds]);
   if ((await memberIds(q, conversationId)).length > MAX_MEMBERS) fail(400, `Un gruppo può avere al massimo ${MAX_MEMBERS} membri.`);
   await q('UPDATE conversations SET rekey_needed = true WHERE id = $1', [conversationId]);
 }
@@ -396,11 +397,13 @@ router.delete('/messages/:message', limitMessages, async (req, res) => {
 
 router.post('/conversations/:id/read', async (req, res) => {
   const rows = await query(
-    `UPDATE conversation_members SET last_read_id = x.id
+    `UPDATE conversation_members SET last_read_id = x.id, shared_read_id = CASE WHEN $3 THEN x.id ELSE shared_read_id END
      FROM (SELECT coalesce(max(id), 0) AS id FROM messages WHERE conversation_id = $1 AND owner_id IS NULL) x
-     WHERE conversation_id = $1 AND user_id = $2 AND last_read_id < x.id RETURNING last_read_id AS id`, [req.chat.id, req.user.id]);
+     WHERE conversation_id = $1 AND user_id = $2 AND last_read_id < x.id RETURNING last_read_id AS id`,
+    [req.chat.id, req.user.id, req.user.read_receipts]);
   if (rows.length) {
-    notify(await memberIds(query, req.chat.id), 'read', { conversationId: req.chat.id, userId: req.user.id, lastRead: rows[0].id });
+    // Senza conferme di lettura lo sanno solo gli altri dispositivi di chi ha letto.
+    notify(req.user.read_receipts ? await memberIds(query, req.chat.id) : req.user.id, 'read', { conversationId: req.chat.id, userId: req.user.id, lastRead: rows[0].id });
   }
   res.json({ ok: true });
 });

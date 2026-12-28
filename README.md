@@ -5,7 +5,8 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 - Registrazione e login con email (non verificata, serve solo come identificativo)
 - Chat in tempo reale tra utenti che hanno accettato l'amicizia, e gruppi fino a 50 persone
 - **Cifratura end-to-end**: messaggi, file e nomi dei gruppi sono leggibili solo da chi fa parte della chat
-- Rubrica degli amici separata dalle chat
+- Rubrica degli amici separata dalle chat, con ricerca per nickname
+- Conferme di lettura, disattivabili da ogni utente
 - Modifica ed eliminazione dei messaggi inviati, eliminazione delle chat solo per sé o per tutti
 - Invio e salvataggio di immagini, video e audio, anche incollati o trascinati nella chat
 - Esportazione e importazione delle chat, singole o tutte insieme
@@ -160,7 +161,11 @@ L'amministratore non può leggere le chat degli altri. Nessuno può togliere il 
 
 **Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 30 esportazioni e 20 importazioni all'ora, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 
-**Rubrica e amicizie.** Gli amici stanno nella **Rubrica**, separati dalle chat: si può essere amici senza avere una chat e viceversa eliminare una chat restando amici. Si inviano richieste per email o nickname esatti e con **Scrivi** si apre la conversazione. Rimuovendo un amico la chat a due non è più visibile a nessuno dei due, ma torna se l'amicizia viene ristabilita. I gruppi in comune restano.
+**Rubrica e amicizie.** Gli amici stanno nella **Rubrica**, separati dalle chat: si può essere amici senza avere una chat e viceversa eliminare una chat restando amici. Per trovare qualcuno bastano le prime lettere del nickname (`@te` trova tutti quelli che iniziano per "te", al massimo 20 alla volta), oppure la sua email completa, che nei risultati non compare mai. Chi toglie *Fammi trovare nelle ricerche* dalle Impostazioni si trova solo con il nickname o l'email completi. Con **Scrivi** si apre la conversazione. Rimuovendo un amico la chat a due non è più visibile a nessuno dei due, ma torna se l'amicizia viene ristabilita. I gruppi in comune restano.
+
+**Nickname.** È unico: maiuscole, spazi ripetuti e varianti grafiche dello stesso carattere non bastano a crearne un altro. Lettere simili di alfabeti diversi sono invece considerate diverse: per essere certi di una persona si confronta il codice di sicurezza.
+
+**Conferme di lettura.** I propri messaggi mostrano "Inviato" o "Letto"; nei gruppi, quante persone hanno letto. Chi toglie *Fai sapere quando ho letto i messaggi* appare agli altri sempre come "Inviato". Il server conserva comunque l'ultimo messaggio aperto, perché serve a contare i non letti, ma non lo comunica a nessuno. Riattivando l'opzione, le letture passate diventano visibili solo quando si legge un nuovo messaggio nella stessa chat.
 
 **Eliminazione di una chat.** Dal tasto destro sulla chat, o da **Info**, si può scegliere:
 

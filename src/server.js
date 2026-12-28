@@ -27,7 +27,7 @@ function validEmail(value) {
   return email;
 }
 function validNickname(value) {
-  const nickname = text(value).normalize('NFKC').trim();
+  const nickname = text(value).normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (nickname.length < 2 || nickname.length > 30) fail(400, 'Il nickname deve avere da 2 a 30 caratteri.');
   if (/[@\p{C}]/u.test(nickname)) fail(400, 'Il nickname contiene caratteri non ammessi.');
   return nickname;
@@ -232,7 +232,8 @@ api.get('/me', (req, res) => {
   const u = req.user;
   res.json({
     id: u.id, email: u.email, nickname: u.nickname, isAdmin: u.is_admin,
-    textSize: u.text_size, chatBackground: u.chat_background, maxUploadMb: MAX_UPLOAD_MB,
+    textSize: u.text_size, chatBackground: u.chat_background,
+    searchable: u.searchable, readReceipts: u.read_receipts, maxUploadMb: MAX_UPLOAD_MB,
     salt: u.auth_salt, temporaryPassword: u.temporary_password,
     publicKey: u.public_key, privateKey: u.private_key, recoveryKey: u.recovery_key,
   });
@@ -243,12 +244,15 @@ api.patch('/me', async (req, res) => {
   const nickname = body.nickname === undefined ? req.user.nickname : validNickname(body.nickname);
   const textSize = body.textSize ?? req.user.text_size;
   const background = body.chatBackground ?? req.user.chat_background;
+  const searchable = body.searchable ?? req.user.searchable;
+  const readReceipts = body.readReceipts ?? req.user.read_receipts;
+  if (typeof searchable !== 'boolean' || typeof readReceipts !== 'boolean') fail(400, 'Impostazione non valida.');
   if (typeof background !== 'string') fail(400, 'Sfondo non valido.');
   if (!TEXT_SIZES.includes(textSize)) fail(400, 'Dimensione del testo non valida.');
   if (!BACKGROUNDS.includes(background) && !/^#[0-9a-f]{6}$/i.test(background)) fail(400, 'Sfondo non valido.');
   try {
-    await query('UPDATE users SET nickname = $2, text_size = $3, chat_background = $4 WHERE id = $1',
-      [req.user.id, nickname, textSize, background]);
+    await query('UPDATE users SET nickname = $2, text_size = $3, chat_background = $4, searchable = $5, read_receipts = $6 WHERE id = $1',
+      [req.user.id, nickname, textSize, background, searchable, readReceipts]);
   } catch (err) {
     if (err.code === '23505') fail(409, 'Questo nickname è già in uso.');
     throw err;
@@ -330,10 +334,25 @@ api.get('/friends', async (req, res) => {
     outgoing: pick((r) => !r.accepted && r.outgoing),
   });
 });
+// Cerca per inizio del nickname. Chi non vuole comparire si trova solo scrivendo il nickname completo.
+// L'email non viene mai restituita.
+const MAX_FOUND = 20;
+api.get('/users/search', limitByUser(60, 1), async (req, res) => {
+  const start = text(req.query.q).normalize('NFKC').replace(/^@/, '').replace(/\s+/g, ' ').trim();
+  if (start.length < 2) fail(400, 'Scrivi almeno 2 caratteri del nickname.');
+  const rows = await query(
+    `SELECT u.nickname, f.id AS "friendshipId",
+       CASE WHEN f.id IS NULL THEN 'none' WHEN f.accepted THEN 'friend' WHEN f.requester_id = $1 THEN 'outgoing' ELSE 'incoming' END AS state
+     FROM users u LEFT JOIN friendships f ON least(f.requester_id, f.addressee_id) = least(u.id, $1)
+       AND greatest(f.requester_id, f.addressee_id) = greatest(u.id, $1)
+     WHERE u.id <> $1 AND (lower(u.nickname) = lower($2) OR (u.searchable AND starts_with(lower(u.nickname), lower($2))))
+     ORDER BY lower(u.nickname) = lower($2) DESC, lower(u.nickname) LIMIT $3`, [req.user.id, start, MAX_FOUND + 1]);
+  res.json({ users: rows.slice(0, MAX_FOUND), more: rows.length > MAX_FOUND });
+});
 const friendsChanged = (...users) => { notify(users, 'friends'); notify(users, 'conversations'); };
 
 api.post('/friends', limitByUser(60, 60), async (req, res) => {
-  const who = text(req.body?.user).normalize('NFKC').toLowerCase();
+  const who = text(req.body?.user).normalize('NFKC').replace(/^@/, '').toLowerCase();
   const [target] = await query('SELECT id FROM users WHERE email = $1 OR lower(nickname) = $1', [who]);
   if (!target) fail(404, 'Nessun utente con questa email o nickname.');
   if (target.id === req.user.id) fail(400, 'Non puoi aggiungere te stesso.');
