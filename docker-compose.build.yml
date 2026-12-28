@@ -1,0 +1,7 @@
+# Facoltativo: costruisce l'immagine dal codice invece di scaricarla.
+# docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+services:
+  app:
+    build: .
+    image: chiacchiere:locale
+    pull_policy: build

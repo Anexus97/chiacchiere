@@ -13,21 +13,36 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 
 ## Avvio rapido
 
-Servono Docker con il plugin Compose (versione 2) e Git.
+Serve Docker con il plugin Compose (versione 2). L'immagine è già pronta su `ghcr.io`, per Intel/AMD e ARM: sul server bastano due file, senza codice né Dockerfile.
 
-```bash
-git clone https://github.com/Anexus97/chiacchiere.git
-cd chiacchiere
-cp .env.example .env
-```
+1. **Crea un token di sola lettura.** L'immagine è privata. Su GitHub apri *Settings → Developer settings → Personal access tokens → Tokens (classic)* e crea un token con il solo permesso `read:packages`.
+2. **Accedi al registro** (la password richiesta è il token):
 
-Apri `.env` e compila i tre valori obbligatori: `DB_PASSWORD`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`. Poi avvia:
+   ```bash
+   docker login ghcr.io -u Anexus97
+   ```
+3. **Copia in una cartella** `docker-compose.yml` e `.env.example`, rinominando il secondo in `.env`. Compila i tre valori obbligatori: `DB_PASSWORD`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`.
+4. **Avvia:**
 
-```bash
-docker compose up -d --build --wait
-```
+   ```bash
+   docker compose up -d --wait
+   ```
 
 L'app risponde su `http://INDIRIZZO-DEL-SERVER:8080`. Entra con l'email e la password dell'amministratore: nel menu trovi la voce **Admin**.
+
+### Con Arcane
+
+1. Nella sezione dei registri aggiungi `ghcr.io`, con utente `Anexus97` e il token come password.
+2. Crea il progetto incollando il contenuto di `docker-compose.yml` e del tuo `.env`.
+3. Esegui il deploy.
+
+### Costruire l'immagine dal codice
+
+In alternativa al registro, dalla cartella del repository:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+```
 
 ## Configurazione
 
@@ -38,6 +53,7 @@ Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
 | `DB_PASSWORD` | obbligatoria | Password del database. Usa solo lettere e numeri, per esempio con `openssl rand -hex 24` |
 | `ADMIN_EMAIL` | obbligatoria | Email del primo amministratore |
 | `ADMIN_PASSWORD` | obbligatoria | Password del primo amministratore, minimo 8 caratteri |
+| `APP_VERSION` | `latest` | Versione dell'immagine, per esempio `sha-1a2b3c4` |
 | `APP_PORT` | `8080` | Porta HTTP pubblicata |
 | `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta |
 | `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
@@ -111,9 +127,11 @@ docker compose down -v         # ferma tutto e CANCELLA tutti i dati
 Fai prima un backup, poi:
 
 ```bash
-git pull
-docker compose up -d --build --wait
+docker compose pull
+docker compose up -d --wait
 ```
+
+Per tornare a una versione precedente imposta `APP_VERSION` nel file `.env` ed esegui di nuovo il secondo comando.
 
 ### Backup
 
@@ -138,7 +156,8 @@ docker compose up -d --wait
 ## Struttura del progetto
 
 ```
-docker-compose.yml   servizi app e db
+docker-compose.yml   servizi app e db, con l'immagine di ghcr.io
+docker-compose.build.yml   variante che costruisce l'immagine dal codice
 Dockerfile           immagine dell'applicazione
 src/                 server: API, database, sicurezza, file
 public/              pagine web, stile e script
@@ -148,7 +167,7 @@ test/                test automatici
 
 ## Test
 
-A ogni push GitHub Actions avvia i container e prova l'applicazione, il backup e il ripristino. Per eseguire i test a mano serve Node.js 22 o successivo, e un'istanza **di prova**, perché creano utenti fittizi:
+A ogni push su `main` GitHub Actions avvia i container e prova l'applicazione, il backup e il ripristino. Solo se tutto passa pubblica la nuova immagine. Per eseguire i test a mano serve Node.js 22 o successivo, e un'istanza **di prova**, perché creano utenti fittizi:
 
 ```bash
 BASE_URL=http://localhost:8080 ADMIN_EMAIL=... ADMIN_PASSWORD=... npm test

@@ -2,7 +2,7 @@ name: chiacchiere
 
 services:
   app:
-    build: .
+    image: ghcr.io/anexus97/chiacchiere:${APP_VERSION:-latest}
     restart: unless-stopped
     init: true
     depends_on:

@@ -1,8 +1,15 @@
-FROM node:24-alpine
-ENV NODE_ENV=production
+# Le dipendenze sono solo JavaScript: si installano una volta per tutte le architetture.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev
+
+FROM node:24-alpine
+LABEL org.opencontainers.image.source=https://github.com/Anexus97/chiacchiere
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package.json ./
+COPY --from=deps /app/node_modules ./node_modules
 COPY src ./src
 COPY public ./public
 RUN mkdir -p /data/media && chown -R node:node /data
