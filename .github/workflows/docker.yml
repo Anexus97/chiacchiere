@@ -90,3 +90,17 @@ jobs:
           docker compose up -d --wait --wait-timeout 180
           curl -fsS http://localhost:8080/health
           docker run --rm --platform linux/arm64 "ghcr.io/anexus97/chiacchiere:$VERSION" node -p process.arch
+      # Attivo solo se esiste la variabile DOCKERHUB_USERNAME (serve anche il secret DOCKERHUB_TOKEN).
+      - name: Accesso a Docker Hub
+        if: vars.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Copia su Docker Hub l'immagine appena provata
+        if: vars.DOCKERHUB_USERNAME != ''
+        env:
+          HUB_IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/chiacchiere
+        run: |
+          docker buildx imagetools create -t "$HUB_IMAGE:latest" -t "$HUB_IMAGE:$VERSION" "ghcr.io/anexus97/chiacchiere:$VERSION"
+          docker buildx imagetools inspect "$HUB_IMAGE:$VERSION"

@@ -37,6 +37,15 @@ L'app risponde su `http://INDIRIZZO-DEL-SERVER:8080`. Entra con l'email e la pas
 2. Crea il progetto incollando il contenuto di `docker-compose.yml` e del tuo `.env`.
 3. Esegui il deploy.
 
+### Pubblicazione su Docker Hub
+
+La stessa immagine può essere pubblicata anche su Docker Hub, dopo i test, a ogni push su `main`. Per attivarla:
+
+1. Su Docker Hub crea il repository `chiacchiere` e un *Personal access token* con permesso *Read & Write*.
+2. Su GitHub, in *Settings → Secrets and variables → Actions*, aggiungi la **variabile** `DOCKERHUB_USERNAME` con il nome utente e il **secret** `DOCKERHUB_TOKEN` con il token.
+
+Se il repository Docker Hub è pubblico, chiunque può scaricare l'immagine senza login e leggere il codice che contiene. Per usarla imposta `APP_IMAGE=tuoutente/chiacchiere` nel file `.env`: il token GitHub non serve più.
+
 ### Costruire l'immagine dal codice
 
 In alternativa al registro, dalla cartella del repository:
@@ -54,6 +63,7 @@ Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
 | `DB_PASSWORD` | obbligatoria | Password del database. Usa solo lettere e numeri, per esempio con `openssl rand -hex 24` |
 | `ADMIN_EMAIL` | obbligatoria | Email del primo amministratore |
 | `ADMIN_PASSWORD` | obbligatoria | Password del primo amministratore, minimo 8 caratteri |
+| `APP_IMAGE` | `ghcr.io/anexus97/chiacchiere` | Immagine da usare, per esempio `tuoutente/chiacchiere` per Docker Hub |
 | `APP_VERSION` | `latest` | Versione dell'immagine, per esempio `sha-1a2b3c4` |
 | `APP_PORT` | `8080` | Porta HTTP pubblicata |
 | `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta |
