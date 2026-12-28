@@ -1,6 +1,6 @@
 import { $, el, api, start, applyBackground, setStatus, formatBytes, saveFile } from './common.js';
 import './pwa.js';
-import { syncPush } from './push.js';
+import { syncPush, offerPush } from './push.js';
 import { securityCode } from './crypto.js';
 import { pinsFor, loadWarnings, saveWarnings } from './keystore.js';
 import { ChatSession } from './session.js';
@@ -9,6 +9,7 @@ import { exportChats, importChats, importSummary } from './archive.js';
 
 const { me, events, privateKey } = await start();
 syncPush().catch(() => {});
+offerPush().catch(() => {});
 applyBackground($('messages'), me.chatBackground);
 
 const time = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
@@ -32,11 +33,15 @@ const chatOf = (id) => session.chats.find((c) => c.id === id);
 
 /* ---------- Elenco ---------- */
 
+function summary(m) {
+  if (m.error) return 'Messaggio non leggibile';
+  return m.media ? mediaLabel(m.media.type) + (m.text ? `: ${m.text}` : '') : m.text;
+}
 function preview(chat) {
   const m = chat.last;
   if (!m) return chat.isGroup ? 'Nuovo gruppo' : 'Nessun messaggio';
   const who = m.mine ? 'Tu: ' : chat.isGroup ? `${m.from}: ` : '';
-  return who + (m.error ? 'Messaggio non leggibile' : m.media ? mediaLabel(m.media.type) : m.text);
+  return who + (summary(m));
 }
 // Gli amici senza messaggi stanno solo in rubrica; un gruppo invece si vede sempre.
 function renderChats() {
@@ -128,6 +133,7 @@ function bubble(m) {
   const showName = !m.mine && (chatOf(current)?.isGroup || m.imported);
   const node = el('div', { className: `bubble${m.mine ? ' mine' : ''}` },
     showName ? el('strong', { className: 'author' }, m.from) : null,
+    m.reply ? quoteNode(m) : null,
     m.error ? el('p', { className: 'unreadable' }, 'Messaggio non leggibile su questo account.') : null,
     m.media ? mediaNode(m) : null,
     m.text ? el('p', {}, m.text) : null,
@@ -143,11 +149,65 @@ function bubble(m) {
   return node;
 }
 
+/* ---------- Risposte ---------- */
+
+let quotes = new Map(); // messaggi citati ma non caricati: uid -> messaggio, null se non disponibile
+function quoteNode(m) {
+  m.quote = el('button', { className: 'quote', title: 'Vai al messaggio', onclick: () => jumpTo(m.reply).catch(showError) });
+  fillQuote(m);
+  return m.quote;
+}
+function fillQuote(m) {
+  const original = messages.find((x) => x.uid === m.reply) || quotes.get(m.reply);
+  if (original === undefined) {
+    const chat = current;
+    quotes.set(m.reply, 'attesa');
+    session.quoted(chat, m.reply).catch(() => null).then((found) => {
+      if (chat !== current) return;
+      quotes.set(m.reply, found);
+      render(!atBottom);
+    });
+  }
+  const ready = original && original !== 'attesa';
+  m.quote.disabled = !ready;
+  m.quote.replaceChildren(...(ready
+    ? [el('strong', {}, original.mine ? 'Tu' : original.from), el('span', {}, summary(original))]
+    : [el('span', {}, original === null ? 'Messaggio non disponibile' : '…')]));
+}
+async function jumpTo(uid) {
+  for (let i = 0; i < 40 && more && !messages.some((m) => m.uid === uid); i++) {
+    const oldest = messages[0]?.id;
+    await loadOlder();
+    if (messages[0]?.id === oldest) return; // errore già mostrato, oppure si è cambiata chat
+  }
+  const node = messages.find((m) => m.uid === uid)?.node;
+  if (!node) throw new Error('Il messaggio è troppo lontano: scorri la chat per trovarlo.');
+  node.scrollIntoView({ block: 'center' });
+  node.classList.add('found');
+  setTimeout(() => node.classList.remove('found'), 1500);
+}
+
+let replying = null; // messaggio a cui si sta rispondendo
+function startReply(m) {
+  stopEdit();
+  replying = m;
+  $('reply-name').textContent = m.mine ? 'Rispondi a te' : `Rispondi a ${m.from}`;
+  $('reply-text').textContent = summary(m);
+  $('replying').hidden = false;
+  $('text').focus();
+}
+function stopReply() {
+  replying = null;
+  $('replying').hidden = true;
+}
+$('reply-cancel').onclick = stopReply;
+
 /* ---------- Azioni su un messaggio ---------- */
 
 function actionsFor(m) {
   if (m.error) return m.mine ? [['Elimina', () => removeMessage(m), 'danger']] : [];
   const list = [];
+  if (!m.imported) list.push(['Rispondi', () => startReply(m)]); // gli importati li vede solo chi li ha importati
   if (m.media) list.push([`Scarica ${mediaLabel(m.media.type).toLowerCase()}`, () => downloadMedia(m)]);
   if (m.text) list.push(['Copia testo', () => navigator.clipboard.writeText(m.text)]);
   if (m.mine && m.text && !m.media && !m.imported && !m.legacy) list.push(['Modifica', () => startEdit(m)]);
@@ -196,6 +256,8 @@ async function removeMessage(m) {
 }
 function dropMessage(id) {
   if (editing?.id === id) stopEdit();
+  if (replying?.id === id) stopReply();
+  for (const m of [...messages, ...quotes.values()]) if (m?.id === id) quotes.set(m.uid, null);
   messages = messages.filter((m) => m.id !== id);
   render(true);
 }
@@ -203,6 +265,7 @@ function dropMessage(id) {
 let editing = null; // messaggio in modifica
 let draft = ''; // testo che si stava scrivendo prima
 function startEdit(m) {
+  stopReply();
   if (!editing) draft = $('text').value;
   editing = m;
   $('editing').hidden = false;
@@ -229,7 +292,9 @@ async function saveEdit(text) {
   if (editing?.id === target.id) stopEdit(); // l'oggetto può essere già stato sostituito dall'evento in tempo reale
 }
 function replaceMessage(m) {
+  if (quotes.get(m.uid)?.id === m.id) quotes.set(m.uid, m);
   const index = messages.findIndex((x) => x.id === m.id);
+  if (index < 0) render(true);
   if (index < 0 || messages[index].revision > m.revision) return;
   messages[index] = m;
   if (editing?.id === m.id) editing = m;
@@ -249,6 +314,7 @@ function render(keepPosition) {
     // Riusa i nodi già presenti: così video e audio in riproduzione non si interrompono.
     m.node ||= bubble(m);
     m.node.lastChild.replaceChildren(...footer(m));
+    if (m.reply) fillQuote(m);
     nodes.push(m.node);
   }
   for (const child of [...box.children]) if (!nodes.includes(child)) child.remove();
@@ -296,9 +362,11 @@ async function loadOlder() {
     render(true);
   } catch (err) { showError(err); }
 }
+// Su un computer la finestra può restare visibile senza nessuno davanti: conta come lettura solo se è in primo piano.
+const watching = () => document.visibilityState === 'visible' && (!matchMedia('(hover: hover)').matches || document.hasFocus());
 function markRead() {
   const chat = chatOf(current);
-  if (!chat || document.visibilityState !== 'visible') return;
+  if (!chat || !watching()) return;
   const mine = chat.members.find((m) => m.id === me.id);
   const last = Math.max(0, ...messages.filter((m) => !m.imported && !m.mine).map((m) => m.id));
   if (last <= mine.lastRead) return;
@@ -306,6 +374,7 @@ function markRead() {
   api(`/conversations/${chat.id}/read`, { method: 'POST' }).catch(() => {});
 }
 document.addEventListener('visibilitychange', markRead);
+addEventListener('focus', markRead);
 
 async function openFromHash() {
   const chat = chatOf(Number(location.hash.slice(1)));
@@ -316,7 +385,10 @@ async function openFromHash() {
   renderChats();
   showError();
   clearMessages();
+  quotes = new Map();
   stopEdit();
+  stopReply();
+  $('media').close();
   if (!chat) return;
   renderHeader();
   $('text').value = '';
@@ -355,18 +427,21 @@ $('composer').onsubmit = async (e) => {
     return;
   }
   const chat = current;
+  const target = replying;
   $('text').value = '';
   resize();
+  stopReply();
   showError();
   try {
-    addMessage(await session.send(chat, body));
+    addMessage(await session.send(chat, body, { reply: target?.uid }));
   } catch (err) {
     showError(err);
+    if (chat === current && target && !replying) startReply(target);
     if (chat === current && !$('text').value) $('text').value = body; // il testo non va perso
   }
 };
 $('text').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') stopEdit();
+  if (e.key === 'Escape') { stopEdit(); stopReply(); }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
 });
 function resize() {
@@ -379,30 +454,79 @@ $('attach').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const files = [...$('file').files];
   $('file').value = '';
-  await sendFiles(files);
+  await chooseFiles(files).catch(showError);
 };
+// Anteprima dei file scelti, con una didascalia per ciascuno, prima dell'invio.
+let outgoing = []; // { file, node, caption, url }
 let sending = false;
-async function sendFiles(files) {
-  if (!files.length || !current || sending || editing) return;
+async function chooseFiles(files) {
+  if (!files.length || !current || sending || editing || $('media').open) return;
+  showError();
+  const chat = current;
+  const chosen = [];
+  for (const file of files) {
+    if (file.size > me.maxUploadMb * 1024 * 1024) throw new Error(`${file.name} supera il limite di ${me.maxUploadMb} MB.`);
+    const type = detectType(new Uint8Array(await file.slice(0, 4096).arrayBuffer()));
+    if (!type) throw new Error(`${file.name}: formato non supportato. Puoi inviare JPEG, PNG, GIF, WebP, MP4, WebM, MP3, M4A, OGG e WAV.`);
+    chosen.push({ file, type });
+  }
+  if (chat !== current || $('media').open) return;
+  outgoing = chosen.map(({ file, type }, i) => {
+    const url = type.startsWith('image/') ? URL.createObjectURL(file) : null;
+    const caption = el('input', { maxLength: 4000, autocomplete: 'off', placeholder: 'Aggiungi una didascalia', ariaLabel: `Didascalia di ${file.name}` });
+    if (!i) caption.value = $('text').value.trim(); // ciò che si stava scrivendo diventa la didascalia
+    return { file, url, caption, node: el('li', { className: 'stack' },
+      url ? el('img', { src: url, alt: file.name }) : el('p', {}, `${mediaLabel(type)} · ${file.name} · ${formatBytes(file.size)}`), caption) };
+  });
+  $('media-title').textContent = outgoing.length > 1 ? `Invia ${outgoing.length} file` : `Invia ${mediaLabel(chosen[0].type).toLowerCase()}`;
+  $('media-error').textContent = '';
+  $('media-list').replaceChildren(...outgoing.map((x) => x.node));
+  $('media').showModal();
+  outgoing[0].caption.focus();
+}
+$('media-cancel').onclick = () => $('media').close();
+$('media').addEventListener('cancel', (e) => { if (sending) e.preventDefault(); });
+$('media').addEventListener('close', () => {
+  if (sending) return; // si è cambiata chat durante l'invio: i file si liberano alla fine
+  for (const { url } of outgoing) if (url) URL.revokeObjectURL(url);
+  outgoing = [];
+  $('media-list').replaceChildren();
+});
+$('media-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if (sending || !outgoing.length) return;
   sending = true;
   const chat = current;
-  showError();
-  $('attach').disabled = true;
+  const total = outgoing.length;
+  let reply = replying?.uid; // la risposta riguarda il primo file
+  $('media-send').disabled = $('media-cancel').disabled = true;
+  $('media-error').textContent = '';
+  let failure = null;
   try {
-    for (const [i, file] of files.entries()) {
-      $('attach').textContent = files.length > 1 ? `Invio ${i + 1}/${files.length}…` : 'Invio…';
-      if (file.size > me.maxUploadMb * 1024 * 1024) throw new Error(`${file.name} supera il limite di ${me.maxUploadMb} MB.`);
-      addMessage(await session.send(chat, '', { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }));
+    while (outgoing.length) {
+      const { file, caption, node, url } = outgoing[0];
+      $('media-send').textContent = total > 1 ? `Invio ${total - outgoing.length + 1}/${total}…` : 'Invio…';
+      addMessage(await session.send(chat, caption.value.trim(), { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), reply }));
+      if (chat === current && outgoing.length === total) { $('text').value = ''; resize(); stopReply(); }
+      reply = undefined;
+      outgoing.shift();
+      node.remove(); // in caso di errore restano solo quelli da inviare
+      if (url) URL.revokeObjectURL(url);
     }
-  } catch (err) { showError(err); }
+  } catch (err) { failure = err; }
   sending = false;
-  $('attach').disabled = false;
-  $('attach').textContent = 'Foto';
-}
+  $('media-send').disabled = $('media-cancel').disabled = false;
+  $('media-send').textContent = 'Invia';
+  if (failure && $('media').open) $('media-error').textContent = failure.message;
+  else {
+    if (failure) showError(failure);
+    if ($('media').open) $('media').close(); else $('media').dispatchEvent(new Event('close'));
+  }
+};
 // Incolla un'immagine copiata o trascinala nella conversazione.
 $('text').addEventListener('paste', (e) => {
   const files = [...e.clipboardData.files];
-  if (files.length) { e.preventDefault(); sendFiles(files); }
+  if (files.length) { e.preventDefault(); chooseFiles(files).catch(showError); }
 });
 addEventListener('dragover', (e) => {
   if (!e.dataTransfer.types.includes('Files')) return;
@@ -414,7 +538,7 @@ addEventListener('drop', (e) => {
   if (!e.dataTransfer.types.includes('Files')) return;
   e.preventDefault();
   $('conversation').classList.remove('dropping');
-  sendFiles([...e.dataTransfer.files]);
+  chooseFiles([...e.dataTransfer.files]).catch(showError);
 });
 
 /* ---------- Creazione dei gruppi e aggiunta di membri ---------- */

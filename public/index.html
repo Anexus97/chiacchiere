@@ -17,6 +17,7 @@
 <main class="chat-layout" id="layout">
   <section class="chat-list" aria-label="Le tue chat">
     <div class="list-head"><h1>Chat</h1><span class="actions"><a class="button" href="/rubrica">Nuova chat</a><button id="new-group">Nuovo gruppo</button></span></div>
+    <div id="push-offer" class="offer" hidden><p id="push-offer-text"></p><div class="actions"><button id="push-offer-yes" class="primary">Attiva le notifiche</button><button id="push-offer-no" class="quiet">No, grazie</button></div></div>
     <ul id="chats"></ul>
   </section>
   <section class="conversation" aria-label="Conversazione">
@@ -30,6 +31,7 @@
       <div id="messages" class="messages" tabindex="0" aria-label="Messaggi"></div>
       <p id="error" class="error" role="alert"></p>
       <p id="editing" class="editing" hidden><span>Stai modificando un messaggio</span> <button type="button" id="edit-cancel" class="quiet">Annulla</button></p>
+      <div id="replying" class="editing" hidden><span class="quote-text"><strong id="reply-name"></strong><span id="reply-text"></span></span> <button type="button" id="reply-cancel" class="quiet">Annulla</button></div>
       <form method="dialog" id="composer">
         <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*" multiple hidden>
         <button type="button" id="attach" class="quiet" title="Invia foto, video o audio">Foto</button>
@@ -40,6 +42,14 @@
   </section>
 </main>
 <div id="menu" class="menu" role="menu" popover></div>
+<dialog id="media" aria-labelledby="media-title">
+  <form method="dialog" id="media-form">
+    <h2 id="media-title"></h2>
+    <ul id="media-list" class="stack"></ul>
+    <p id="media-error" class="error" role="alert"></p>
+    <div class="actions"><button class="primary" id="media-send">Invia</button><button type="button" id="media-cancel">Annulla</button></div>
+  </form>
+</dialog>
 <dialog id="group" aria-labelledby="group-title">
   <form method="dialog" id="group-form">
     <h2 id="group-title">Nuovo gruppo</h2>

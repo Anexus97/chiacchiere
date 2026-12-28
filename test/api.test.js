@@ -532,6 +532,7 @@ test('notifiche push: iscrizione e riassunto dei messaggi non letti', async () =
   assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200);
   assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200, 'ripetibile');
   await b.ok('DELETE', '/api/push');
+  assert.equal((await b.call('POST', '/api/push/test')).status, 409, 'prova senza iscrizione');
   assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 0, chats: [], requests: 0 });
   await a.session.send(chat, 'uno');
   await a.session.send(chat, 'due');
@@ -775,9 +776,9 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['PUT', '/me/keys'], ['PUT', '/me/recovery'],
     ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/seen'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
     ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout'],
-    ['GET', '/push'], ['PUT', '/push'], ['DELETE', '/push'], ['GET', '/push/unread'], ['GET', '/users/search?q=te']];
+    ['GET', '/push'], ['PUT', '/push'], ['DELETE', '/push'], ['GET', '/push/unread'], ['POST', '/push/test'], ['GET', '/users/search?q=te']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
-    ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1'], ['DELETE', '/conversations/1?scope=all']]);
+    ['POST', 'imported'], ['POST', 'members'], ['GET', 'quoted/00000000-0000-4000-8000-000000000000'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1'], ['DELETE', '/conversations/1?scope=all']]);
   const adminOnly = [['GET', '/admin/overview'], ['PATCH', '/admin/settings'], ['PATCH', '/admin/users/1'], ['POST', '/admin/users/1/logout'], ['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
     ['POST', '/admin/users/1/password'], ['DELETE', '/admin/users/1'], ['GET', '/ADMIN/users'], ['GET', '/admin//users']];
   for (const [method, path] of [...reserved, ...members, ...adminOnly]) {
@@ -918,6 +919,45 @@ test('modifica: solo chi ha scritto, sempre cifrata e con un segno che il server
   await a.session.removeMember(group, a.id);
   assert.equal((await a.call('PATCH', `/api/messages/${sent.id}`, body)).status, 403);
   assert.equal((await a.call('DELETE', `/api/messages/${sent.id}`)).status, 403);
+});
+
+test('risposte e didascalie: cifrate, seguono modifiche ed eliminazioni, non svelano il passato', async () => {
+  const [a, b, d] = await registerAll('risa', 'risb', 'risd');
+  await befriend(a, b);
+  await befriend(a, d);
+  const group = await a.session.createGroup('g', [b.id]);
+  const first = await a.session.send(group, `${SECRET} originale`);
+  await b.session.load();
+  b.sent.length = 0;
+  const answer = await b.session.send(group, 'risposta', { reply: first.uid });
+  assert.ok(!b.sent.join('').includes(first.uid), 'il server non sa a che cosa si risponde');
+  const photo = await b.session.send(group, `${SECRET} didascalia`, { name: 'f.png', bytes: PNG, reply: first.uid });
+  assert.ok(!b.sent.join('').includes(SECRET));
+  const seen = await read(a, group);
+  assert.deepEqual(seen.map((m) => [m.text, m.reply, m.media?.type]), [[`${SECRET} originale`, undefined, undefined],
+    ['risposta', first.uid, undefined], [`${SECRET} didascalia`, first.uid, 'image/png']]);
+  assert.equal((await a.session.quoted(group, first.uid)).text, `${SECRET} originale`);
+
+  assert.equal((await b.session.edit(answer, 'risposta bis')).reply, first.uid, 'la modifica conserva la citazione');
+  await a.session.edit(first, 'cambiato');
+  assert.equal((await b.session.quoted(group, first.uid)).text, 'cambiato');
+
+  // Chi entra dopo vede la nuova risposta, ma non il messaggio citato.
+  await a.session.addMembers(group, [d.id]);
+  await a.session.send(group, 'per tutti', { reply: first.uid });
+  const [late] = await read(d, group);
+  assert.deepEqual([late.text, late.reply], ['per tutti', first.uid]);
+  assert.equal(await d.session.quoted(group, first.uid), null);
+  assert.equal((await a.call('GET', `/api/conversations/${group}/quoted/non-valido`)).status, 400);
+
+  const zip = await exportChats(b.session, [b.session.find(group)]);
+  await a.session.remove(first);
+  assert.equal(await b.session.quoted(group, first.uid), null);
+  for (const m of [answer, photo]) await b.session.remove(m);
+  await importChats(b.session, zip, { target: b.session.find(group) });
+  const imported = (await read(b, group)).filter((m) => m.imported);
+  assert.deepEqual(imported.map((m) => [m.text, m.reply]), [['cambiato', undefined], ['risposta bis', first.uid], [`${SECRET} didascalia`, first.uid]]);
+  assert.equal((await b.session.quoted(group, first.uid)).text, 'cambiato', 'la citazione vale anche tra i messaggi importati');
 });
 
 test('eliminazione di un messaggio: per tutti, file compreso, solo da chi ha scritto', async () => {

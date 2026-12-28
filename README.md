@@ -12,7 +12,8 @@ Chat privata con cifratura end-to-end, da tenere sul proprio computer o server. 
 - Rubrica degli amici separata dalle chat, con ricerca per nickname
 - Conferme di lettura, disattivabili da ogni utente
 - Modifica ed eliminazione dei messaggi inviati, eliminazione delle chat solo per sé o per tutti
-- Invio e salvataggio di immagini, video e audio, anche incollati o trascinati nella chat
+- Risposta a un messaggio, con citazione dell'originale
+- Invio e salvataggio di immagini, video e audio, anche incollati o trascinati, con anteprima e didascalia
 - Esportazione e importazione delle chat, singole o tutte insieme
 - Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
 - Spazio occupato, con i file multimediali inviati e ricevuti separati dal testo
@@ -83,7 +84,7 @@ Per fermare tutto: `docker compose down`. I dati restano e li ritrovi al prossim
 | La pagina dice "Serve una connessione sicura" | Stai aprendo un indirizzo `http://` diverso da `localhost`: i browser permettono la cifratura solo in [HTTPS](#metterla-online) |
 | Ho cambiato `ADMIN_PASSWORD` in `.env` ma non funziona | Vale solo al primo avvio: la password si cambia dall'app |
 | L'account è bloccato | Dopo 3 password sbagliate si aspetta un'ora, oppure lo sblocca un amministratore dal pannello |
-| Le notifiche non arrivano | Vanno attivate su ogni dispositivo. Il motivo di un invio fallito è nel log dell'app |
+| Le notifiche non arrivano | Sul dispositivo apri *Impostazioni → Notifiche* e premi *Invia una notifica di prova*: vedi [Se le notifiche non arrivano](#se-le-notifiche-non-arrivano) |
 
 Per riavviare dopo una modifica: `docker compose up -d --wait`. Per leggere il log: `docker compose logs app`.
 
@@ -212,6 +213,16 @@ Ogni utente le attiva da *Impostazioni → Notifiche*, su ciascun dispositivo. S
 
 **Che cosa passa all'esterno:** gli avvisi arrivano ai dispositivi tramite il servizio del browser (Google, Apple, Mozilla o Microsoft), che riceve un segnale vuoto. Può quindi sapere quando un dispositivo viene avvisato e da quale sito, ma non da chi né che cosa c'è scritto. Il server deve poter uscire su internet in HTTPS (porta 443).
 
+### Se le notifiche non arrivano
+
+Sul dispositivo interessato apri *Impostazioni → Notifiche* e premi **Invia una notifica di prova**.
+
+- **Il pulsante non c'è:** le notifiche non sono attive su quel dispositivo. Premi *Attiva le notifiche*; su iPhone e iPad l'app va aperta dalla schermata Home.
+- **Compare "non raggiungibile":** il server non riesce a uscire su internet. Controlla firewall e DNS del server.
+- **Compare "ha risposto" con un numero:** il servizio di notifiche ha rifiutato l'invio e il messaggio ne dice il motivo.
+- **La prova risulta inviata ma non si vede nulla:** le blocca il dispositivo. Controlla i permessi di notifica dell'app, "Non disturbare" e, su Android, il risparmio energetico.
+- **La prova arriva, i messaggi no:** probabilmente la chat è aperta in primo piano su un altro dispositivo con lo stesso account, che li segna subito come letti.
+
 ## Pannello di amministrazione
 
 Si trova all'indirizzo `/admin`, ha un menu proprio e si apre da solo quando un amministratore accede. Dalle chat si raggiunge dalle Impostazioni.
@@ -240,6 +251,8 @@ L'amministratore non può leggere le chat degli altri. Nessuno può togliere il 
 - *Per tutti*: messaggi, file e chiavi vengono cancellati subito per ogni partecipante. Nelle chat a due può farlo ciascuno dei due; in un gruppo solo un amministratore, e il gruppo sparisce.
 
 **Modifica ed eliminazione dei messaggi.** Con il tasto destro su un messaggio, o con il pulsante ⋯, si può modificare un proprio testo, eliminare un proprio messaggio, copiare il testo o scaricare foto, video e audio. Un messaggio modificato mostra l'etichetta "modificato" e resta leggibile dalle stesse persone di prima; la versione precedente non viene conservata. L'eliminazione vale per tutti e cancella anche il file dal server, ma non le copie già scaricate, esportate o importate dagli altri.
+
+**Risposte.** Dal menu di un messaggio si sceglie *Rispondi*. La citazione mostra sempre la versione attuale dell'originale; se è stato eliminato, o se chi legge è entrato nel gruppo dopo, compare "Messaggio non disponibile". Il server non sa quale messaggio ne cita un altro, anche se può intuirlo quando un dispositivo chiede l'originale.
 
 **Gruppi.** Chiunque può crearne uno con i propri amici e ne diventa amministratore. Gli amministratori aggiungono i propri amici, rimuovono membri e cambiano il nome. Chi entra non vede i messaggi precedenti; chi esce o viene rimosso non può leggere quelli successivi. Se esce l'ultimo amministratore, il ruolo passa al membro più anziano.
 

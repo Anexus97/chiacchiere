@@ -23,7 +23,7 @@ async function* exportEntries(session, chats, progress) {
     for (const m of all) {
       if (m.error) continue; // non decifrabile
       progress?.(++total);
-      const message = { uid: m.uid, mine: m.mine, from: m.from, body: m.text, createdAt: m.createdAt, edited: m.edited || undefined };
+      const message = { uid: m.uid, mine: m.mine, from: m.from, body: m.text, createdAt: m.createdAt, edited: m.edited || undefined, reply: m.reply };
       let content = m.text;
       if (m.media) {
         message.media = { name: m.media.name };
@@ -32,8 +32,10 @@ async function* exportEntries(session, chats, progress) {
           message.media.file = `media/${String(++files).padStart(5, '0')}.${EXTENSIONS[detectType(data)] || 'bin'}`;
           yield { name: message.media.file, data };
         }
-        content = `[${message.media.file || 'file non disponibile'}] ${m.media.name}`;
+        content = `[${message.media.file || 'file non disponibile'}] ${m.media.name}${m.text ? ` - ${m.text}` : ''}`;
       }
+      const quoted = m.reply && all.find((x) => x.uid === m.reply && !x.error);
+      if (m.reply) content = `(risponde a ${quoted ? `${quoted.from}: "${(quoted.text || quoted.media?.name || '').slice(0, 60)}"` : 'un messaggio non disponibile'}) ${content}`;
       messages.push(message);
       lines.push(`[${m.createdAt.slice(0, 16).replace('T', ' ')} UTC] ${m.from}: ${content}`);
     }
@@ -60,6 +62,7 @@ function readMessage(raw, contact, user) {
   if (!UUID.test(raw?.uid) || typeof raw.mine !== 'boolean' || !(created > 0) || body.length > 4000) throw invalid();
   return {
     uid: raw.uid, mine: raw.mine, edited: raw.edited === true, body, createdAt: new Date(created).toISOString(),
+    reply: UUID.test(raw.reply) ? raw.reply : undefined,
     from: clean(raw.from).slice(0, 60) || (raw.mine ? user : contact),
     media: raw.media && typeof raw.media === 'object'
       ? { name: clean(raw.media.name).slice(0, 200) || 'file', file: clean(raw.media.file) } : null,
@@ -99,7 +102,7 @@ async function importInto(session, zip, chat, messages, progress) {
     batch = [];
   };
   for (const m of fresh) {
-    const payload = { text: m.body, mine: m.mine, from: m.from, edited: m.edited };
+    const payload = { text: m.body, mine: m.mine, from: m.from, edited: m.edited, reply: m.reply };
     let file;
     if (m.media && zip.has(m.media.file)) {
       const data = await zip.read(m.media.file, session.me.maxUploadMb * 1024 * 1024);

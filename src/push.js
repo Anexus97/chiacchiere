@@ -1,5 +1,7 @@
 // Notifiche push: un'iscrizione per ogni sessione, quindi per ogni dispositivo collegato.
 // Quando la sessione finisce (uscita, cambio password, disconnessione) sparisce anche l'iscrizione.
+import net from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import express from 'express';
 import { query } from './db.js';
 import { fail, limitByUser } from './http.js';
@@ -7,6 +9,9 @@ import { validEndpoint, newPushKeys, pushRequest } from './webpush.js';
 
 const DELAY = 2000; // raggruppa i messaggi ravvicinati e dà il tempo di leggerli a chi ha la chat aperta
 let keys;
+// Se il server ha un IPv6 che non funziona, Node passa a IPv4 solo dopo questo tempo: il quarto di secondo
+// predefinito non basta sulle reti lente e la connessione fallirebbe del tutto.
+net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
 
 export async function setupPush() {
   const fresh = newPushKeys();
@@ -36,14 +41,52 @@ router.delete('/push', async (req, res) => {
   res.json({ ok: true });
 });
 
-async function deliver({ endpoint, contact }) {
-  const res = await fetch(endpoint, { ...pushRequest(endpoint, contact, keys), redirect: 'error', signal: AbortSignal.timeout(10000) });
+// Notifica di prova: il prossimo avviso al dispositivo che l'ha chiesta, entro un minuto, ha un testo dedicato.
+const tests = new Map(); // sessione -> scadenza
+export function takeTest(session) {
+  const active = tests.get(session) > Date.now();
+  tests.delete(session);
+  return active;
+}
+
+router.post('/push/test', limitByUser(20, 10), async (req, res) => {
+  const [target] = await query('SELECT endpoint, contact FROM push_subscriptions WHERE session = $1', [req.user.session]);
+  if (!target) fail(409, 'Le notifiche non sono attive su questo dispositivo.');
+  for (const [session, end] of tests) if (end <= Date.now()) tests.delete(session);
+  tests.set(req.user.session, Date.now() + 60000);
+  let accepted;
+  try { accepted = await deliver(target, [0]); } catch (err) {
+    console.error('Notifica di prova non inviata:', err.message);
+    fail(424, `Il server non riesce a inviare notifiche. ${err.message}`);
+  }
+  if (!accepted) fail(409, 'Questo dispositivo non accetta più notifiche: disattivale e attivale di nuovo.');
+  res.json({ ok: true });
+});
+
+// Restituisce false se l'iscrizione non vale più. Gli errori passeggeri si ritentano dopo le attese indicate.
+async function deliver(target, delays = [0, 3000, 15000]) {
+  let error;
+  for (const delay of delays) {
+    if (delay) await sleep(delay, null, { ref: false });
+    try { return await attempt(target); } catch (err) {
+      error = err;
+      if (err.permanent) break;
+    }
+  }
+  throw error;
+}
+async function attempt({ endpoint, contact }) {
+  const { hostname } = new URL(endpoint);
+  const res = await fetch(endpoint, { ...pushRequest(endpoint, contact, keys), redirect: 'error', signal: AbortSignal.timeout(10000) })
+    .catch((err) => { throw new Error(`${hostname} non raggiungibile: ${err.cause?.code || err.cause?.message || err.message}`); });
   if (res.status === 404 || res.status === 410) { // app disinstallata o permesso revocato
     await query('DELETE FROM push_subscriptions WHERE endpoint = $1', [endpoint]);
   } else if (!res.ok) {
-    throw new Error(`${new URL(endpoint).hostname} ha risposto ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    throw Object.assign(new Error(`${hostname} ha risposto ${res.status}: ${(await res.text()).slice(0, 200)}`),
+      { permanent: res.status < 500 && res.status !== 429 });
   }
   await res.body?.cancel().catch(() => {});
+  return res.ok;
 }
 
 const waiting = new Map(); // utente -> motivi dell'avviso in partenza: 'count' (messaggi) o 'requests' (amicizia)

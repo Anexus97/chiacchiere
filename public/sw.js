@@ -29,11 +29,12 @@ self.addEventListener('fetch', (e) => {
 // L'avviso arriva vuoto: che cosa c'è di nuovo lo si chiede al server. Testo e nomi non compaiono mai.
 self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
-    const { count = 0, chats = [], requests = 0 } = await fetch('/api/push/unread', { signal: AbortSignal.timeout(8000) })
+    const { count = 0, chats = [], requests = 0, test = false } = await fetch('/api/push/unread', { signal: AbortSignal.timeout(8000) })
       .then((res) => (res.ok ? res.json() : {})).catch(() => ({}));
     const parts = [];
-    if (count) parts.push(count > 1 ? `${count} messaggi non letti` : 'Nuovo messaggio');
-    if (requests) parts.push(requests > 1 ? `${requests} richieste di amicizia` : 'Nuova richiesta di amicizia');
+    if (test) parts.push('Le notifiche funzionano su questo dispositivo');
+    else if (count) parts.push(count > 1 ? `${count} messaggi non letti` : 'Nuovo messaggio');
+    if (requests && !test) parts.push(requests > 1 ? `${requests} richieste di amicizia` : 'Nuova richiesta di amicizia');
     // Il browser pretende che a ogni avviso corrisponda una notifica, anche se nel frattempo si è letto tutto.
     await self.registration.showNotification('Chiacchiere', {
       body: parts.join(' · ') || 'Ci sono novità',

@@ -3,7 +3,7 @@ import express from 'express';
 import { query, transaction } from './db.js';
 import { MEDIA_DIR, saveMedia, deleteMedia } from './media.js';
 import { fail, text, id, base64, uuid, limitByUser, notify } from './http.js';
-import { pushSoon } from './push.js';
+import { pushSoon, takeTest } from './push.js';
 
 export const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 25);
 export const MAX_STORAGE_MB = Number(process.env.MAX_STORAGE_MB || 1000);
@@ -170,7 +170,9 @@ export async function unread(userId) {
     'SELECT count(*)::int AS requests FROM friendships WHERE addressee_id = $1 AND NOT accepted AND NOT seen', [userId]);
   return { count: rows.reduce((sum, r) => sum + r.n, 0), chats: rows.map((r) => r.id), requests };
 }
-router.get('/push/unread', async (req, res) => res.json(await unread(req.user.id)));
+router.get('/push/unread', async (req, res) => {
+  res.json({ ...await unread(req.user.id), ...(takeTest(req.user.session) && { test: true }) });
+});
 
 /* ---------- Gruppi ---------- */
 
@@ -324,6 +326,15 @@ router.get('/conversations/:id/messages', async (req, res) => {
        AND ($3::int IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM messages b WHERE b.id = $3))
      ORDER BY m.created_at DESC, m.id DESC LIMIT $4`, [req.chat.id, req.user.id, before, size + 1]);
   res.json({ messages: rows.slice(0, size).reverse(), more: rows.length > size });
+});
+
+// Il messaggio a cui un altro risponde, se chi chiede può vederlo.
+router.get('/conversations/:id/quoted/:uid', async (req, res) => {
+  const [row] = await query(
+    `SELECT ${MESSAGE} FROM conversation_members me JOIN messages m ON ${VISIBLE}
+     WHERE me.conversation_id = $1 AND me.user_id = $2 AND m.uid = $3 ORDER BY m.owner_id NULLS FIRST LIMIT 1`,
+    [req.chat.id, req.user.id, uuid(req.params.uid)]);
+  res.json({ message: row ?? null });
 });
 
 // Collega un file caricato in precedenza dallo stesso utente. Restituisce chiave e dimensione.

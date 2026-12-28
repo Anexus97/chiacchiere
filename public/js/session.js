@@ -5,6 +5,7 @@ import {
 } from './crypto.js';
 import { detectType } from './media.js';
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const problem = (message, status) => Object.assign(new Error(message), { status });
 const messageContext = (chat, epoch, sender, uid) => `messaggio|${chat}|${epoch}|${sender}|${uid}`;
 const importedContext = (chat, uid) => `importato|${chat}|${uid}`;
@@ -150,6 +151,9 @@ export class ChatSession {
         ? await openJson(await this.personal, m.ciphertext, importedContext(m.conversationId, m.uid))
         : await openJson(await this.chatKey(chat, m.epoch), m.ciphertext, messageContext(m.conversationId, m.epoch, m.senderId, m.uid));
       view.text = String(data.text || '').slice(0, 4000);
+      // Risposta: viaggia solo il riferimento, così il testo citato segue modifiche ed eliminazioni
+      // e chi non può vedere il messaggio originale non lo scopre dalla citazione.
+      if (UUID.test(data.reply)) view.reply = data.reply;
       // Il numero di modifiche è dentro i dati cifrati: il server non può nascondere che il testo è cambiato.
       view.revision = Number.isInteger(data.rev) ? data.rev : 0;
       view.edited = view.revision > 0 || Boolean(m.editedAt);
@@ -169,6 +173,15 @@ export class ChatSession {
     return { messages: await Promise.all(messages.map((m) => this.decrypt(m))), more };
   }
 
+  // Il messaggio citato da una risposta, oppure null se è stato eliminato o non lo si può vedere.
+  async quoted(chatId, uid) {
+    const { message } = await this.api(`/conversations/${chatId}/quoted/${uid}`);
+    if (!message) return null;
+    const known = () => message.imported || message.legacy || this.find(chatId).keys.some((k) => k.epoch === message.epoch);
+    if (!known()) await this.load();
+    return this.decrypt(message);
+  }
+
   // Cifra il file con una chiave propria, che viaggia dentro il messaggio cifrato.
   async upload(chatId, bytes) {
     const raw = randomBytes(32);
@@ -181,9 +194,10 @@ export class ChatSession {
     return view.legacy ? bytes : openBytes(await importAes(fromBase64(view.media.key)), bytes, 'file');
   }
 
-  async send(chatId, text, { name, bytes } = {}) {
+  // Con un file, "text" è la didascalia. reply: uid del messaggio a cui si risponde.
+  async send(chatId, text, { name, bytes, reply } = {}) {
     const uid = crypto.randomUUID();
-    const payload = { text };
+    const payload = { text, reply };
     let file;
     if (bytes) {
       const type = detectType(bytes);
@@ -202,7 +216,7 @@ export class ChatSession {
   async edit(view, text) {
     const chat = this.find(view.chatId);
     this.requireKnownKey(chat, view.epoch);
-    const ciphertext = await sealJson(await this.chatKey(chat, view.epoch), { text, rev: view.revision + 1 },
+    const ciphertext = await sealJson(await this.chatKey(chat, view.epoch), { text, rev: view.revision + 1, reply: view.reply },
       messageContext(chat.id, view.epoch, this.me.id, view.uid));
     return this.decrypt(await this.api(`/messages/${view.id}`, { method: 'PATCH', body: { epoch: view.epoch, ciphertext } }));
   }
