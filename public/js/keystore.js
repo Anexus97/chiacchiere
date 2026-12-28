@@ -21,6 +21,22 @@ const set = (key, value) => run('readwrite', (s) => s.put(value, key));
 export const loadIdentity = (userId) => get(`chiave:${userId}`);
 export const saveIdentity = (userId, publicKey, privateKey) => set(`chiave:${userId}`, { publicKey, privateKey });
 export const forgetIdentity = (userId) => run('readwrite', (s) => s.delete(`chiave:${userId}`));
+// Toglie dal browser le chiavi degli account diversi da quello indicato, per esempio eliminati.
+export const forgetOthers = (userId) => run('readwrite', (s) => {
+  const cursor = s.openCursor(IDBKeyRange.bound('chiave:', 'chiave:\uffff'));
+  cursor.onsuccess = () => {
+    if (!cursor.result) return;
+    if (cursor.result.key !== `chiave:${userId}`) cursor.result.delete();
+    cursor.result.continue();
+  };
+  return cursor;
+});
+// Dopo l'eliminazione dell'account: via tutto ciò che lo riguarda.
+export const forgetEverything = (me) => run('readwrite', (s) => {
+  s.delete(`chiave:${me}`);
+  s.delete(`avvisi:${me}`);
+  return s.delete(IDBKeyRange.bound(`noti:${me}:`, `noti:${me}:\uffff`));
+});
 export const pinsFor = (me) => ({
   get: async (userId) => (await get(`noti:${me}:${userId}`)) || [],
   set: (userId, keys) => set(`noti:${me}:${userId}`, keys),

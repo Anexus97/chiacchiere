@@ -102,10 +102,16 @@ export const migrate = () => transaction((q) => q(`
     epoch integer NOT NULL,
     user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
     wrapped text NOT NULL,
-    sender_id integer NOT NULL,
+    sender_id integer,
     sender_key text NOT NULL,
     PRIMARY KEY (conversation_id, epoch, user_id)
   );
+  -- Se chi ha creato la chiave elimina l'account, resta solo la chiave: serve agli altri per i vecchi messaggi.
+  ALTER TABLE conversation_keys ALTER COLUMN sender_id DROP NOT NULL;
+  UPDATE conversation_keys SET sender_id = NULL WHERE sender_id NOT IN (SELECT id FROM users);
+  ALTER TABLE conversation_keys DROP CONSTRAINT IF EXISTS conversation_keys_sender;
+  ALTER TABLE conversation_keys ADD CONSTRAINT conversation_keys_sender
+    FOREIGN KEY (sender_id) REFERENCES users ON DELETE SET NULL;
 
   CREATE TABLE IF NOT EXISTS messages (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

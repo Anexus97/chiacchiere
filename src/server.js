@@ -449,6 +449,7 @@ app.use((err, req, res, next) => {
 /* ---------- Avvio ---------- */
 
 await fs.mkdir(MEDIA_DIR, { recursive: true });
+await fs.rm(path.join(MEDIA_DIR, '.tmp'), { recursive: true, force: true }); // cartella usata da una versione precedente
 await migrate();
 const [{ value: serverSecret }] = await query('SELECT value FROM server_secret');
 const [{ n: admins }] = await query('SELECT count(*)::int AS n FROM users WHERE is_admin');

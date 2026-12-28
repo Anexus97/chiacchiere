@@ -22,6 +22,7 @@ let current = null; // id della chat aperta
 let messages = [];
 let more = false;
 let urls = [];
+let arrived = null; // messaggi giunti mentre la chat si sta caricando
 
 const showError = (err) => { $('error').textContent = err?.message || ''; };
 const chatOf = (id) => session.chats.find((c) => c.id === id);
@@ -161,10 +162,13 @@ function clearMessages() {
 }
 async function loadMessages() {
   const chat = current;
+  const during = arrived = [];
   const data = await session.messages(chat);
   if (chat !== current) return;
   clearMessages();
-  ({ messages, more } = data);
+  more = data.more;
+  messages = [...data.messages, ...during.filter((m) => !data.messages.some((x) => x.uid === m.uid))];
+  if (arrived === during) arrived = null;
   render();
   markRead();
 }
@@ -208,7 +212,9 @@ addEventListener('hashchange', openFromHash);
 $('back').onclick = () => { location.hash = ''; };
 
 function addMessage(m) {
-  if (m.chatId !== current || messages.some((x) => x.uid === m.uid)) return;
+  if (m.chatId !== current) return;
+  arrived?.push(m);
+  if (messages.some((x) => x.uid === m.uid)) return;
   const stay = !atBottom && !m.mine;
   messages.push(m);
   messages.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt) || a.id - b.id);

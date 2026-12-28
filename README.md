@@ -131,7 +131,7 @@ location / {
 
 **Gruppi.** Chiunque può crearne uno con i propri amici e ne diventa amministratore. Gli amministratori aggiungono i propri amici, rimuovono membri e cambiano il nome. Chi entra non vede i messaggi precedenti; chi esce o viene rimosso non può leggere quelli successivi. Se esce l'ultimo amministratore, il ruolo passa al membro più anziano.
 
-**Eliminazione.** Un utente può eliminare solo il proprio account, confermando la password. Vengono cancellate le sue chat a due, anche per l'altra persona, e i suoi messaggi nei gruppi, che continuano a esistere. L'ultimo amministratore dell'app non può essere eliminato.
+**Eliminazione.** È definitiva, sia dalle Impostazioni (solo il proprio account, con la password) sia da parte dell'amministratore. Vengono cancellati profilo, chiavi, sessioni, amicizie, chat a due (anche per l'altra persona), messaggi nei gruppi e tutti i file. Email e nickname tornano liberi: chi si registra di nuovo parte da zero. Chi vuole conservare le chat deve esportarle **prima**. Non sono raggiungibili dalla cancellazione i backup del server, i file ZIP già esportati e le copie che altri membri di un gruppo hanno importato per sé. L'ultimo amministratore dell'app non può essere eliminato.
 
 **File.** Formati accettati: JPEG, PNG, GIF, WebP, MP4, MOV, WebM, MP3, M4A, OGG, WAV. Il formato viene riconosciuto dal contenuto, non dall'estensione. I file sono inviati come sono, quindi una foto può contenere la posizione in cui è stata scattata.
 

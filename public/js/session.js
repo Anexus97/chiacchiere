@@ -43,7 +43,8 @@ export class ChatSession {
       const load = async () => {
         const entry = chat.keys.find((k) => k.epoch === epoch);
         if (!entry) throw problem('Chiave non disponibile.');
-        await this.trust(entry.senderId, entry.senderKey);
+        // Mittente assente: ha eliminato l'account. Va bene per leggere, mai per scrivere (vedi withKey).
+        if (entry.senderId !== null) await this.trust(entry.senderId, entry.senderKey);
         return importAes(await unwrapChatKey(entry.wrapped, {
           privateKey: this.privateKey, from: entry.senderKey, to: this.me.publicKey, chat: chat.id, epoch,
         }));
@@ -85,6 +86,9 @@ export class ChatSession {
     for (let attempt = 0; ; attempt++) {
       await this.rekey(chatId);
       const chat = this.find(chatId);
+      if (chat.keys.find((k) => k.epoch === chat.epoch)?.senderId === null) {
+        throw problem('Chiave della chat di origine sconosciuta: messaggio non inviato.');
+      }
       try {
         return await fn(await this.chatKey(chat, chat.epoch), chat.epoch);
       } catch (err) {

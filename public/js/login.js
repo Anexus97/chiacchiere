@@ -2,7 +2,7 @@ import { $, api, requireEncryption } from './common.js';
 import {
   derivePassword, newSalt, createIdentity, lockSecret, unlockSecret, importSecret, newRecoveryCode, recoveryKey,
 } from './crypto.js';
-import { saveIdentity } from './keystore.js';
+import { saveIdentity, forgetOthers } from './keystore.js';
 
 const form = $('form');
 let registering = false;
@@ -42,6 +42,7 @@ async function newIdentity(passwordKey) {
 async function finish(publicKey, secret, code) {
   const { id } = await api('/me');
   await saveIdentity(id, publicKey, await importSecret(secret));
+  await forgetOthers(id);
   if (!code) { location.replace('/'); return; }
   $('code').textContent = code;
   show('recovery');

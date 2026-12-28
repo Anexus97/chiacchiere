@@ -60,7 +60,10 @@
   </form>
   <form method="dialog" id="delete" class="card danger-zone">
     <h2>Elimina il tuo account</h2>
-    <p>Verranno eliminati per sempre il tuo profilo, le tue amicizie e le tue chat a due con i relativi file, anche per l'altra persona. Dai gruppi uscirai e i tuoi messaggi verranno cancellati.</p>
+    <p>Vengono cancellati per sempre il tuo profilo, le amicizie, le chat a due (anche per l'altra persona) e i tuoi messaggi nei gruppi, con tutti i file. <strong>Non si può annullare.</strong> Potrai registrarti di nuovo con la stessa email, ma ripartirai da zero.</p>
+    <p>Se vuoi conservare le chat, esportale prima:</p>
+    <div class="actions"><button type="button" id="export-before">Esporta tutte le chat</button></div>
+    <p id="export-status" role="status"></p>
     <label>Conferma con la tua password <input name="password" type="password" autocomplete="current-password" required></label>
     <p id="delete-error" class="error" role="alert"></p>
     <button class="danger">Elimina account</button>

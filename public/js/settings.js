@@ -1,6 +1,6 @@
 import { $, el, api, start, setStatus, applyBackground, formatBytes, saveFile } from './common.js';
 import { derivePassword, newSalt, newRecoveryCode, recoveryKey, lockSecret, unlockSecret } from './crypto.js';
-import { pinsFor } from './keystore.js';
+import { pinsFor, forgetEverything } from './keystore.js';
 import { ChatSession } from './session.js';
 import { exportChats, importChats, importSummary } from './archive.js';
 
@@ -50,13 +50,17 @@ form.onsubmit = async (e) => {
   } catch (err) { setStatus(err.message, true); }
 };
 
-const showArchive = (message, isError) => setStatus(message, isError, 'archive-status');
+const showArchive = (message, isError) => {
+  setStatus(message, isError, 'archive-status');
+  setStatus(message, isError, 'export-status');
+};
+const exportButtons = [$('import'), $('export'), $('export-before')];
 async function archiveTask(task) {
-  $('import').disabled = $('export').disabled = true;
+  for (const b of exportButtons) b.disabled = true;
   try { showArchive(await task()); } catch (err) { showArchive(err.message, true); }
-  $('import').disabled = $('export').disabled = false;
+  for (const b of exportButtons) b.disabled = false;
 }
-$('export').onclick = () => archiveTask(async () => {
+$('export').onclick = $('export-before').onclick = () => archiveTask(async () => {
   const zip = await exportChats(session, await session.load(), (n) => showArchive(`Messaggi elaborati: ${n}…`));
   saveFile(zip, `chiacchiere-tutte-${new Date().toISOString().slice(0, 10)}.zip`);
   return 'Esportazione completata.';
@@ -106,10 +110,11 @@ $('recovery').onsubmit = async (e) => {
 $('delete').onsubmit = async (e) => {
   e.preventDefault();
   $('delete-error').textContent = '';
-  if (!confirm('Eliminare definitivamente il tuo account e tutte le tue chat?')) return;
+  if (!confirm('Eliminare definitivamente il tuo account e tutte le tue chat? Se vuoi conservarle, annulla ed esportale prima.')) return;
   try {
     const { auth } = await derivePassword(e.target.password.value, me.salt);
     await api('/me', { method: 'DELETE', body: { currentAuth: auth } });
+    await forgetEverything(me.id).catch(() => {});
     location.replace('/login');
   } catch (err) { $('delete-error').textContent = err.message; }
 };

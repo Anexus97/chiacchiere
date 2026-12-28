@@ -37,7 +37,7 @@ jobs:
         run: |
           docker compose exec -T db pg_dump -U chiacchiere --inserts chiacchiere > dump.sql
           grep -c 'INTO public.messages' dump.sql
-          ! grep -E 'MESSAGGIO-SEGRETO|password-di-prova|quattro|rieccomi' dump.sql
+          ! grep -E 'MESSAGGIO-SEGRETO|password-di-prova|quattro|rieccomi|cancellami' dump.sql
           test -n "$(docker compose exec -T app ls /data/media)"
           ! docker compose exec -T app grep -rlE 'MESSAGGIO-SEGRETO|PNG|IHDR' /data/media
           rm dump.sql

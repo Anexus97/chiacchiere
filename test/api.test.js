@@ -484,7 +484,19 @@ test('eliminazione: solo il proprio account, chat a due comprese, gruppi salvi',
   await a.ok('DELETE', '/api/me', { currentAuth, id: b.id });
   assert.equal((await login(new Client(), 'piero')).status, 401);
   assert.deepEqual((await b.session.load()).map((x) => x.id).sort(), [direct(b, d), group].sort());
+  await b.open(b.identity.secret); // nuovo dispositivo: la chiave creata da Piero serve ancora
   assert.deepEqual(await texts(b, group), ['di Rita']);
+  const keys = b.session.find(group).keys;
+  assert.deepEqual(keys.map((k) => k.senderId), [null]);
+  // Un server malevolo che spaccia una chiave anonima per quella attuale non ottiene messaggi.
+  b.session.find(group).rekeyNeeded = false;
+  await assert.rejects(b.session.withKey(group, () => assert.fail()), /origine sconosciuta/);
+  await b.session.load();
+
+  // La stessa email e lo stesso nickname tornano liberi, senza nulla del vecchio account.
+  const again = await register('piero');
+  assert.notEqual(again.id, a.id);
+  assert.deepEqual([await again.session.load(), (await again.ok('GET', '/api/friends')).friends], [[], []]);
   await b.session.addMembers(group, [d.id]);
   await b.session.send(group, 'ancora');
   assert.deepEqual(await texts(d, group), ['ancora']);
@@ -656,4 +668,17 @@ test('import: file ostili o rovinati rifiutati', async () => {
   const other = await createZip([manifest('Qualcun altro', [good])]);
   assert.equal(await send(other, () => false), null);
   assert.equal((await send(other, () => true)).imported, 1);
+});
+
+test('un account eliminato non lascia tracce (la CI cerca "cancellami" nel database)', async () => {
+  const [a, b] = await registerAll('cancellami', 'resto');
+  await befriend(a, b);
+  await a.session.send(direct(a, b), 'x', undefined);
+  const group = await a.session.createGroup('g', [b.id]);
+  await a.session.send(group, '', { name: 'f.png', bytes: PNG });
+  const { file } = await a.session.upload(group, PNG); // caricato ma mai inviato
+  assert.ok(file);
+  await admin.ok('DELETE', `/api/admin/users/${a.id}`);
+  assert.deepEqual(await texts(b, group), []);
+  assert.ok(!JSON.stringify(await b.session.load()).includes('cancellami'));
 });
