@@ -1,0 +1,44 @@
+name: chiacchiere
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Unica porta esposta: HTTP semplice, l'HTTPS spetta al reverse proxy.
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:3000"
+    environment:
+      PGHOST: db
+      PGDATABASE: chiacchiere
+      PGUSER: chiacchiere
+      PGPASSWORD: ${DB_PASSWORD:?Imposta DB_PASSWORD nel file .env}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Imposta ADMIN_EMAIL nel file .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Imposta ADMIN_PASSWORD nel file .env}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+    volumes:
+      - media:/data/media
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    # Nessuna porta pubblicata: il database e' raggiungibile solo dall'app.
+    environment:
+      POSTGRES_DB: chiacchiere
+      POSTGRES_USER: chiacchiere
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Imposta DB_PASSWORD nel file .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chiacchiere -d chiacchiere"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  db:
+  media:

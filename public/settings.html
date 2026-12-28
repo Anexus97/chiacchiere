@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impostazioni · Chiacchiere</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/settings.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main class="page">
+  <h1>Impostazioni</h1>
+  <form id="profile" class="card">
+    <h2>Profilo e aspetto</h2>
+    <p class="muted">Email per il login: <strong id="email"></strong></p>
+    <label>Nickname <input name="nickname" required minlength="2" maxlength="30"></label>
+    <label>Dimensione del testo
+      <select name="textSize">
+        <option value="small">Piccolo</option><option value="medium">Medio</option>
+        <option value="large">Grande</option><option value="xlarge">Molto grande</option>
+      </select></label>
+    <fieldset><legend>Sfondo delle chat</legend><div id="backgrounds" class="swatches"></div>
+      <label class="inline"><input type="radio" name="chatBackground" value="custom"> Colore a scelta <input type="color" id="custom" value="#c8d6e5" aria-label="Colore a scelta"></label>
+    </fieldset>
+    <div id="preview" class="messages preview" aria-hidden="true"><div class="bubble">Ciao, come va?</div><div class="bubble mine">Tutto bene!</div></div>
+    <p id="status" role="status"></p>
+    <button class="primary">Salva</button>
+  </form>
+  <section class="card">
+    <h2>Spazio occupato dalle chat</h2>
+    <dl id="totals" class="totals"></dl>
+    <div class="scroll"><table id="storage"></table></div>
+  </section>
+  <form id="delete" class="card danger-zone">
+    <h2>Elimina il tuo account</h2>
+    <p>Verranno eliminati per sempre il tuo profilo, le tue amicizie e tutte le tue chat con i relativi file, anche per gli altri partecipanti.</p>
+    <label>Conferma con la tua password <input name="password" type="password" autocomplete="current-password" required></label>
+    <p id="delete-error" class="error" role="alert"></p>
+    <button class="danger">Elimina account</button>
+  </form>
+</main>
+</body>
+</html>

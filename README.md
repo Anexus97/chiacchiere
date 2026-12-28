@@ -1,0 +1,155 @@
+# Chiacchiere
+
+Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker compose` avvia l'applicazione e il suo database.
+
+- Registrazione e login con email (non verificata, serve solo come identificativo)
+- Chat in tempo reale, visibili solo tra utenti che hanno accettato l'amicizia
+- Invio di immagini, video e audio
+- Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
+- Spazio occupato, con i file multimediali inviati e ricevuti separati dal testo
+- Blocco dell'utente per 1 ora dopo 3 login falliti dallo stesso IP
+- Eliminazione del proprio account
+- Pagina amministrativa per creare, sbloccare ed eliminare utenti
+
+## Avvio rapido
+
+Servono Docker con il plugin Compose (versione 2) e Git.
+
+```bash
+git clone https://github.com/Anexus97/chiacchiere.git
+cd chiacchiere
+cp .env.example .env
+```
+
+Apri `.env` e compila i tre valori obbligatori: `DB_PASSWORD`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`. Poi avvia:
+
+```bash
+docker compose up -d --build --wait
+```
+
+L'app risponde su `http://INDIRIZZO-DEL-SERVER:8080`. Entra con l'email e la password dell'amministratore: nel menu trovi la voce **Admin**.
+
+## Configurazione
+
+Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
+
+| Variabile | Predefinito | Significato |
+|---|---|---|
+| `DB_PASSWORD` | obbligatoria | Password del database. Usa solo lettere e numeri, per esempio con `openssl rand -hex 24` |
+| `ADMIN_EMAIL` | obbligatoria | Email del primo amministratore |
+| `ADMIN_PASSWORD` | obbligatoria | Password del primo amministratore, minimo 8 caratteri |
+| `APP_PORT` | `8080` | Porta HTTP pubblicata |
+| `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta |
+| `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
+| `MAX_UPLOAD_MB` | `25` | Dimensione massima di ogni file |
+
+Dopo una modifica esegui `docker compose up -d`. Due eccezioni:
+
+- `ADMIN_EMAIL` e `ADMIN_PASSWORD` valgono solo al primo avvio, quando non esiste ancora un amministratore.
+- `DB_PASSWORD` viene fissata alla creazione del database: cambiarla solo in `.env` impedisce all'app di collegarsi.
+
+## Architettura
+
+| Servizio | Contenuto | Porta esposta |
+|---|---|---|
+| `app` | Node.js 24, pagine web e API | HTTP, `8080` |
+| `db` | PostgreSQL 17 | nessuna |
+
+I due servizi fanno parte dello stesso `docker-compose.yml` e comunicano tramite la rete predefinita di Compose, senza reti dichiarate a parte. I dati stanno in due volumi: `db` per il database e `media` per i file inviati.
+
+## Reverse proxy HTTPS
+
+L'app parla solo HTTP: il certificato lo gestisce il tuo reverse proxy, che deve inoltrare a `http://INDIRIZZO-DEL-SERVER:8080`. Il proxy deve:
+
+1. inviare `X-Forwarded-For`, altrimenti tutti gli utenti sembrano avere lo stesso IP;
+2. inviare `X-Forwarded-Proto`, così il cookie di accesso viene marcato come sicuro;
+3. accettare file di almeno `MAX_UPLOAD_MB`;
+4. non chiudere le connessioni inattive prima di 30 secondi, per i messaggi in tempo reale.
+
+Esempio per nginx:
+
+```nginx
+location / {
+    proxy_pass http://INDIRIZZO-DEL-SERVER:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 1h;
+    client_max_body_size 30m;
+}
+```
+
+> **Importante:** la porta HTTP deve essere raggiungibile solo dal reverse proxy. Chi vi accede direttamente può falsificare il proprio IP e viaggia senza cifratura. Limitala con il firewall o con `APP_BIND`. Le porte pubblicate da Docker possono scavalcare le regole di `ufw`.
+
+## Regole di funzionamento
+
+**Blocco del login.** Tre password errate per lo stesso utente, dallo stesso IP e nell'arco di un'ora, bloccano quell'utente per un'ora da qualsiasi IP, anche con la password corretta. Un login riuscito azzera il conteggio di quell'IP. Le sessioni già aperte restano attive. Di conseguenza, chi conosce l'email di un utente può bloccarne l'accesso di proposito: l'amministratore può sbloccarlo subito.
+
+**Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita.
+
+**Eliminazione.** Un utente può eliminare solo il proprio account, confermando la password. Vengono cancellate anche tutte le sue chat e i file, pure per gli altri partecipanti. L'ultimo amministratore non può essere eliminato.
+
+**File.** Formati accettati: JPEG, PNG, GIF, WebP, MP4, MOV, WebM, MP3, M4A, OGG, WAV. Il formato viene riconosciuto dal contenuto, non dall'estensione. I file sono conservati come inviati, quindi una foto può contenere la posizione in cui è stata scattata.
+
+**Riservatezza.** Le password sono salvate solo come hash (scrypt). I messaggi **non** sono cifrati end-to-end: chi gestisce il server può leggerli nel database. La pagina amministrativa non li mostra.
+
+**Password dimenticata.** Non esiste ancora il recupero né il cambio password.
+
+## Operazioni comuni
+
+```bash
+docker compose ps              # stato
+docker compose logs -f app     # log dell'app
+docker compose down            # ferma tutto, i dati restano
+docker compose down -v         # ferma tutto e CANCELLA tutti i dati
+```
+
+### Aggiornamento
+
+Fai prima un backup, poi:
+
+```bash
+git pull
+docker compose up -d --build --wait
+```
+
+### Backup
+
+```bash
+mkdir -p backup
+docker compose exec -T db pg_dump -U chiacchiere -Fc chiacchiere > backup/db.dump
+docker compose exec -T app tar -C /data -cf - media > backup/media.tar
+```
+
+### Ripristino
+
+Sostituisce i dati attuali con quelli del backup.
+
+```bash
+docker compose stop app
+docker compose up -d --wait db
+docker compose exec -T db pg_restore -U chiacchiere -d chiacchiere --clean --if-exists < backup/db.dump
+docker compose run --rm -T --no-deps app tar -C /data -xf - < backup/media.tar
+docker compose up -d --wait
+```
+
+## Struttura del progetto
+
+```
+docker-compose.yml   servizi app e db
+Dockerfile           immagine dell'applicazione
+src/                 server: API, database, sicurezza, file
+public/              pagine web, stile e script
+test/                test automatici
+.github/workflows/   collaudo con Docker a ogni push
+```
+
+## Test
+
+A ogni push GitHub Actions avvia i container e prova l'applicazione, il backup e il ripristino. Per eseguire i test a mano serve Node.js 22 o successivo, e un'istanza **di prova**, perché creano utenti fittizi:
+
+```bash
+BASE_URL=http://localhost:8080 ADMIN_EMAIL=... ADMIN_PASSWORD=... npm test
+```

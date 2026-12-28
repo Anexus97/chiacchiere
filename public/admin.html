@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amministrazione · Chiacchiere</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/admin.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main class="page wide">
+  <h1>Amministrazione</h1>
+  <p id="status" role="status"></p>
+  <section class="card"><h2>Utenti registrati</h2><div class="scroll"><table id="users"></table></div></section>
+  <form id="create" class="card">
+    <h2>Crea utente</h2>
+    <label>Email <input name="email" type="email" required maxlength="254" autocomplete="off"></label>
+    <label>Nickname <input name="nickname" required minlength="2" maxlength="30" autocomplete="off"></label>
+    <label>Password <input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>
+    <label class="inline"><input type="checkbox" name="isAdmin"> Amministratore</label>
+    <button class="primary">Crea utente</button>
+  </form>
+</main>
+</body>
+</html>

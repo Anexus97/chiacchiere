@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat · Chiacchiere</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/chat.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main class="chat-layout" id="layout">
+  <section class="chat-list" aria-label="Le tue chat">
+    <h1>Chat</h1>
+    <ul id="chats"></ul>
+  </section>
+  <section class="conversation" aria-label="Conversazione">
+    <p class="placeholder" id="placeholder">Scegli una chat per iniziare.</p>
+    <div id="conversation" class="conversation-inner" hidden>
+      <header><button id="back" class="quiet" aria-label="Torna alle chat">←</button><h2 id="friend"></h2></header>
+      <div id="messages" class="messages" tabindex="0" aria-label="Messaggi"></div>
+      <p id="error" class="error" role="alert"></p>
+      <form id="composer">
+        <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*" hidden>
+        <button type="button" id="attach" class="quiet">Allega</button>
+        <textarea id="text" rows="1" maxlength="4000" placeholder="Scrivi un messaggio" aria-label="Messaggio"></textarea>
+        <button class="primary">Invia</button>
+      </form>
+    </div>
+  </section>
+</main>
+</body>
+</html>

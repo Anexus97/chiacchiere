@@ -1,0 +1,56 @@
+name: Collaudo Docker
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  collaudo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: admin-di-prova
+      BASE_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Avvio
+        run: |
+          cp .env.example .env
+          sed -i "s/^DB_PASSWORD=.*/DB_PASSWORD=$(openssl rand -hex 24)/; s/^ADMIN_EMAIL=.*/ADMIN_EMAIL=$ADMIN_EMAIL/; s/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=$ADMIN_PASSWORD/" .env
+          docker compose up -d --build --wait --wait-timeout 180
+      - name: Solo l'app è esposta
+        run: |
+          docker compose ps
+          test -z "$(docker port "$(docker compose ps -q db)")"
+          test "$(docker compose exec -T app id -un)" = node
+      - name: Test
+        run: npm test
+      - name: Backup, cancellazione e ripristino
+        run: |
+          count() { docker compose exec -T db psql -U chiacchiere -Atc "SELECT (SELECT count(*) FROM users) || '/' || (SELECT count(*) FROM messages)"; }
+          files() { docker compose exec -T app sh -c 'cd /data/media && sha256sum *'; }
+          before=$(count); media=$(files)
+          mkdir -p backup
+          docker compose exec -T db pg_dump -U chiacchiere -Fc chiacchiere > backup/db.dump
+          docker compose exec -T app tar -C /data -cf - media > backup/media.tar
+          docker compose down -v
+          docker compose up -d --wait db
+          docker compose exec -T db pg_restore -U chiacchiere -d chiacchiere --clean --if-exists < backup/db.dump
+          docker compose run --rm -T --no-deps app tar -C /data -xf - < backup/media.tar
+          docker compose up -d --wait
+          echo "prima $before, dopo $(count)"
+          test "$before" = "$(count)"
+          test "$media" = "$(files)"
+      - name: I dati restano dopo un riavvio
+        run: |
+          docker compose down
+          docker compose up -d --wait
+          docker compose exec -T db psql -U chiacchiere -Atc "SELECT count(*) > 1 FROM users" | grep -qx t
+      - name: Log in caso di errore
+        if: failure()
+        run: docker compose logs --no-color

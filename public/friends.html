@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amici · Chiacchiere</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/friends.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main class="page">
+  <h1>Amici</h1>
+  <form id="add" class="card">
+    <label>Aggiungi per email o nickname <input name="user" required maxlength="254" autocapitalize="none"></label>
+    <button class="primary">Invia richiesta</button>
+    <p id="status" role="status"></p>
+  </form>
+  <section class="card"><h2>Richieste ricevute</h2><ul id="incoming" class="rows"></ul></section>
+  <section class="card"><h2>Richieste inviate</h2><ul id="outgoing" class="rows"></ul></section>
+  <section class="card"><h2>I tuoi amici</h2><ul id="friends" class="rows"></ul></section>
+</main>
+</body>
+</html>
