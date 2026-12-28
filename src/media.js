@@ -27,7 +27,12 @@ export function detectType(buf) {
 
 export async function saveMedia(buf) {
   const key = crypto.randomUUID();
-  await fs.writeFile(path.join(MEDIA_DIR, key), buf, { flag: 'wx' });
+  try {
+    await fs.writeFile(path.join(MEDIA_DIR, key), buf, { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    await deleteMedia([key]); // disco pieno: non lascia file parziali
+    throw err;
+  }
   return key;
 }
 

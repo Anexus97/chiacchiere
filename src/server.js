@@ -3,11 +3,16 @@ import fs from 'node:fs/promises';
 import express from 'express';
 import { pool, query, transaction, migrate } from './db.js';
 import { hashPassword, verifyPassword, newToken, hashToken } from './security.js';
+import { rateLimiter, normalizeIp } from './limits.js';
 import { MEDIA_DIR, detectType, saveMedia, deleteMedia } from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 25);
+const MAX_STORAGE_MB = Number(process.env.MAX_STORAGE_MB || 1000);
 const MAX_FAILURES = 3;
+const MAX_STREAMS = 10; // connessioni in tempo reale per utente
+const MAX_UPLOADS = 10; // caricamenti simultanei in totale
+const MAX_USER_UPLOADS = 2; // caricamenti simultanei per utente
 const SESSION_DAYS = 30;
 const PAGE_SIZE = 50;
 const TEXT_SIZES = ['small', 'medium', 'large', 'xlarge'];
@@ -17,6 +22,27 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const fail = (status, message) => { throw new HttpError(status, message); };
+
+/* ---------- Limiti contro abusi e tentativi automatici ---------- */
+
+function limit(check, keyOf) {
+  return (req, res, next) => {
+    const wait = check(keyOf(req));
+    if (wait) {
+      res.set('Retry-After', String(wait));
+      fail(429, `Troppe richieste. Riprova tra ${wait < 60 ? `${wait} secondi` : `${Math.ceil(wait / 60)} min`}.`);
+    }
+    next();
+  };
+}
+const byIp = (req) => clientIp(req);
+const byUser = (req) => req.user.id;
+const limitRegister = limit(rateLimiter(20, 60), byIp);
+const limitLogin = limit(rateLimiter(30, 5), byIp);
+const limitRequests = limit(rateLimiter(600, 1), byUser);
+const limitMessages = limit(rateLimiter(120, 1), byUser);
+const limitFriends = limit(rateLimiter(60, 60), byUser);
+const limitPassword = limit(rateLimiter(10, 15), byUser);
 
 /* ---------- Validazione ---------- */
 
@@ -28,7 +54,7 @@ function validEmail(value) {
   return email;
 }
 function validNickname(value) {
-  const nickname = text(value);
+  const nickname = text(value).normalize('NFKC').trim();
   if (nickname.length < 2 || nickname.length > 30) fail(400, 'Il nickname deve avere da 2 a 30 caratteri.');
   if (/[@\p{C}]/u.test(nickname)) fail(400, 'Il nickname contiene caratteri non ammessi.');
   return nickname;
@@ -120,6 +146,10 @@ app.use((req, res, next) => {
       "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
+    'X-Frame-Options': 'DENY',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   });
   next();
 });
@@ -140,19 +170,24 @@ api.use((req, res, next) => {
 });
 api.use(express.json({ limit: '50kb' }));
 
-const clientIp = (req) => (req.ip || '').replace(/^::ffff:/, '');
+const clientIp = (req) => normalizeIp(req.ip);
 const cookieOptions = (req) => ({ httpOnly: true, sameSite: 'lax', secure: req.secure, path: '/' });
 
-async function startSession(req, res, userId) {
+// Se nel frattempo la password è cambiata (hash diverso) la sessione non viene creata.
+async function startSession(req, res, userId, passwordHash = null) {
   const token = newToken();
   await query('DELETE FROM sessions WHERE expires_at < now()');
-  await query(
-    `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))`,
-    [hashToken(token), userId, SESSION_DAYS]);
+  const rows = await query(
+    `INSERT INTO sessions (token_hash, user_id, expires_at)
+     SELECT $1, id, now() + make_interval(days => $3) FROM users
+     WHERE id = $2 AND ($4::text IS NULL OR password_hash = $4) FOR SHARE
+     RETURNING user_id`,
+    [hashToken(token), userId, SESSION_DAYS, passwordHash]);
+  if (!rows.length) fail(401, 'Email o password non corretti.');
   res.cookie('session', token, { ...cookieOptions(req), maxAge: SESSION_DAYS * 86400000 });
 }
 
-api.post('/register', async (req, res) => {
+api.post('/register', limitRegister, async (req, res) => {
   const { email, nickname, password } = req.body || {};
   const userId = await createUser({ email, nickname, password });
   await startSession(req, res, userId);
@@ -161,7 +196,7 @@ api.post('/register', async (req, res) => {
 
 const dummyHash = await hashPassword(newToken());
 
-api.post('/login', async (req, res) => {
+api.post('/login', limitLogin, async (req, res) => {
   const email = text(req.body?.email).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
   const ip = clientIp(req);
@@ -198,7 +233,7 @@ api.post('/login', async (req, res) => {
     fail(423, `Account bloccato per troppi tentativi falliti. Riprova tra ${minutesLocked} min o contatta l'amministratore.`);
   }
   if (!correct) fail(401, wrong);
-  await startSession(req, res, user.id);
+  await startSession(req, res, user.id, user.password_hash);
   res.json({ ok: true });
 });
 
@@ -214,6 +249,8 @@ api.use(async (req, res, next) => {
   next();
 });
 
+api.use(limitRequests);
+
 api.post('/logout', async (req, res) => {
   await query('DELETE FROM sessions WHERE token_hash = $1', [req.user.session]);
   closeStreams(req.user.id, req.user.session);
@@ -221,6 +258,7 @@ api.post('/logout', async (req, res) => {
 });
 
 api.get('/events', (req, res) => {
+  if (streams.get(req.user.id)?.size >= MAX_STREAMS) fail(429, 'Troppe finestre aperte.');
   res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
   res.write('retry: 3000\n\n');
@@ -251,6 +289,7 @@ api.patch('/me', async (req, res) => {
   const nickname = body.nickname === undefined ? req.user.nickname : validNickname(body.nickname);
   const textSize = body.textSize ?? req.user.text_size;
   const background = body.chatBackground ?? req.user.chat_background;
+  if (typeof background !== 'string') fail(400, 'Sfondo non valido.');
   if (!TEXT_SIZES.includes(textSize)) fail(400, 'Dimensione del testo non valida.');
   if (!BACKGROUNDS.includes(background) && !/^#[0-9a-f]{6}$/i.test(background)) fail(400, 'Sfondo non valido.');
   try {
@@ -263,19 +302,22 @@ api.patch('/me', async (req, res) => {
   res.json({ ok: true });
 });
 
-api.post('/me/password', async (req, res) => {
+api.post('/me/password', limitPassword, async (req, res) => {
   const current = req.body?.currentPassword;
   const password = validPassword(req.body?.newPassword);
   if (typeof current !== 'string' || !(await verifyPassword(current.slice(0, 200), req.user.password_hash))) {
     fail(403, 'La password attuale non è corretta.');
   }
-  await query('UPDATE users SET password_hash = $2 WHERE id = $1', [req.user.id, await hashPassword(password)]);
+  const rows = await query(
+    'UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3 RETURNING id',
+    [req.user.id, await hashPassword(password), req.user.password_hash]);
+  if (!rows.length) fail(409, 'La password è appena stata cambiata da un altro dispositivo.');
   await endSessions(req.user.id, req.user.session);
   res.json({ ok: true });
 });
 
 // Elimina sempre e solo l'utente della sessione: non accetta un id dal client.
-api.delete('/me', async (req, res) => {
+api.delete('/me', limitPassword, async (req, res) => {
   const password = req.body?.password;
   if (typeof password !== 'string' || !(await verifyPassword(password.slice(0, 200), req.user.password_hash))) {
     fail(403, 'Password non corretta.');
@@ -322,8 +364,8 @@ api.get('/friends', async (req, res) => {
   });
 });
 
-api.post('/friends', async (req, res) => {
-  const who = text(req.body?.user).toLowerCase();
+api.post('/friends', limitFriends, async (req, res) => {
+  const who = text(req.body?.user).normalize('NFKC').toLowerCase();
   const [target] = await query('SELECT id FROM users WHERE email = $1 OR lower(nickname) = $1', [who]);
   if (!target) fail(404, 'Nessun utente con questa email o nickname.');
   if (target.id === req.user.id) fail(400, 'Non puoi aggiungere te stesso.');
@@ -413,14 +455,37 @@ async function addMessage(req, body, media = {}) {
   return message;
 }
 
-api.post('/chats/:id/messages', requireFriend, async (req, res) => {
+api.post('/chats/:id/messages', limitMessages, requireFriend, async (req, res) => {
   const body = text(req.body?.body);
   if (!body) fail(400, 'Il messaggio è vuoto.');
   if (body.length > 4000) fail(400, 'Il messaggio supera i 4000 caratteri.');
   res.status(201).json(await addMessage(req, body));
 });
 
-api.post('/chats/:id/media', requireFriend,
+// Prima di ricevere il file: limita la memoria usata e lo spazio su disco.
+const uploads = new Map(); // id utente -> caricamenti in corso
+let uploadsTotal = 0;
+async function uploadSlot(req, res, next) {
+  const [{ used }] = await query(
+    'SELECT coalesce(sum(media_size), 0)::float8 AS used FROM messages WHERE sender_id = $1', [req.user.id]);
+  if (used + Number(req.get('Content-Length') || 0) > MAX_STORAGE_MB * 1024 * 1024) {
+    fail(413, `Hai raggiunto il limite di ${MAX_STORAGE_MB} MB di file inviati.`);
+  }
+  const mine = uploads.get(req.user.id) || 0;
+  if (mine >= MAX_USER_UPLOADS || uploadsTotal >= MAX_UPLOADS) {
+    fail(429, 'Troppi caricamenti in corso, riprova tra poco.');
+  }
+  uploads.set(req.user.id, mine + 1);
+  uploadsTotal++;
+  res.on('close', () => {
+    uploadsTotal--;
+    const left = uploads.get(req.user.id) - 1;
+    if (left) uploads.set(req.user.id, left); else uploads.delete(req.user.id);
+  });
+  next();
+}
+
+api.post('/chats/:id/media', limitMessages, requireFriend, uploadSlot,
   express.raw({ type: 'application/octet-stream', limit: MAX_UPLOAD_MB * 1024 * 1024 }),
   async (req, res) => {
     const type = Buffer.isBuffer(req.body) ? detectType(req.body) : null;

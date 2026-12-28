@@ -1,7 +1,7 @@
 import pg from 'pg';
 
 // Le credenziali arrivano dalle variabili standard PGHOST, PGUSER, PGPASSWORD, PGDATABASE.
-export const pool = new pg.Pool({ max: 15 });
+export const pool = new pg.Pool({ max: 15, connectionTimeoutMillis: 10000, statement_timeout: 15000 });
 pool.on('error', (err) => console.error('Connessione al database persa:', err.message));
 
 export const query = async (sql, params) => (await pool.query(sql, params)).rows;

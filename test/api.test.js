@@ -8,8 +8,11 @@ const run = Date.now().toString(36);
 const PASSWORD = 'password-di-prova';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
+// Un IP diverso per ogni client, così i limiti per IP non si sommano tra i test.
+const randomIp = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 256)).join('.')}`;
+
 class Client {
-  constructor(ip = '203.0.113.1') { this.ip = ip; this.cookie = ''; }
+  constructor(ip = randomIp()) { this.ip = ip; this.cookie = ''; }
   async call(method, path, body, headers = {}) {
     const raw = Buffer.isBuffer(body);
     const res = await fetch(BASE + path, {
@@ -254,4 +257,83 @@ test('reimpostazione admin: sblocca, disconnette e vale solo per gli admin', asy
   assert.equal((await login(new Client(), 'vera', 'nuova-password')).status, 200);
   const me = await admin.ok('GET', '/api/me');
   assert.equal((await admin.call('POST', `/api/admin/users/${me.id}/password`, { password: 'nuova-password' })).status, 400);
+});
+
+test('IPv6: cambiare indirizzo nella stessa rete non aggira il blocco', async () => {
+  await register('zeno');
+  const statuses = [];
+  for (const ip of ['2001:db8:1:2::1', '2001:db8:1:2:aaaa::2', '2001:db8:1:2:ffff:1:2:3']) {
+    statuses.push((await login(new Client(ip), 'zeno', 'errata')).status);
+  }
+  assert.deepEqual(statuses, [401, 401, 423]);
+});
+
+test('i limiti fermano registrazioni e password tentate a raffica', async () => {
+  const bot = new Client();
+  const spam = await Promise.all(Array.from({ length: 25 }, () => bot.call('POST', '/api/register', { email: 'x' })));
+  assert.equal(spam.filter((r) => r.status === 429).length, 5);
+  const spray = await Promise.all(Array.from({ length: 35 }, (_, i) =>
+    bot.call('POST', '/api/login', { email: `nessuno${i}-${run}@example.com`, password: 'x' })));
+  assert.equal(spray.filter((r) => r.status === 429).length, 5);
+  assert.ok(Number(spray.find((r) => r.status === 429).headers.get('retry-after')) > 0);
+
+  const c = await register('yuri');
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => c.call('DELETE', '/api/me', { password: 'errata' })));
+  assert.equal(guesses.filter((r) => r.status === 429).length, 2);
+});
+
+test('i tentativi di injection restano semplice testo o vengono rifiutati', async () => {
+  const [a, b] = [await register('igor'), await register('lea')];
+  await befriend(a, b, 'lea');
+  const nasty = "'; DROP TABLE users; -- <script>alert(1)</script>";
+  assert.equal((await a.ok('POST', `/api/chats/${b.id}/messages`, { body: nasty })).body, nasty);
+  assert.equal((await a.call('POST', '/api/friends', { user: "' OR '1'='1" })).status, 404);
+  assert.equal((await login(new Client(), 'igor', "' OR '1'='1")).status, 401);
+  for (const id of ['1 OR 1=1', "1'--", '-1', '1e99', '..%2f..%2fetc%2fpasswd']) {
+    assert.equal((await a.call('GET', `/api/chats/${encodeURIComponent(id)}/messages`)).status, 404, id);
+    assert.equal((await a.call('GET', `/api/media/${id}`)).status, 404, id);
+  }
+  assert.equal((await a.call('GET', `/api/chats/${b.id}/messages?before=1;DROP`)).status, 404);
+  for (const body of [{ email: { $ne: 1 }, password: { $ne: 1 } }, { email: ['a'], password: ['b'] }, {}]) {
+    assert.equal((await new Client().call('POST', '/api/login', body)).status, 401);
+  }
+  assert.equal((await a.call('PATCH', '/api/me', { chatBackground: ['#ffffff'] })).status, 400);
+  assert.equal((await a.call('PATCH', '/api/me', { nickname: 'ad\u200bmin' })).status, 400);
+  assert.equal((await a.call('PATCH', '/api/me', { nickname: 'ａｄｍｉｎ' })).status, 409, 'imitazione di admin');
+  for (const path of ['/..%2f..%2fetc%2fpasswd', '/%2e%2e/src/server.js', '/.env', '/package.json']) {
+    assert.doesNotMatch((await a.call('GET', path)).data.toString(), /root:|express|DB_PASSWORD/, path);
+  }
+});
+
+test('ogni API riservata rifiuta chi non ha i permessi', async () => {
+  const guest = new Client();
+  const user = await register('ospite');
+  const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['GET', '/me/storage'],
+    ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
+    ['GET', '/chats'], ['GET', '/chats/1/messages'], ['POST', '/chats/1/messages'], ['POST', '/chats/1/media'],
+    ['POST', '/chats/1/read'], ['GET', '/media/1'], ['POST', '/logout']];
+  const adminOnly = [['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
+    ['POST', '/admin/users/1/password'], ['DELETE', '/admin/users/1'], ['GET', '/ADMIN/users'], ['GET', '/admin//users']];
+  for (const [method, path] of [...reserved, ...adminOnly]) {
+    assert.equal((await guest.call(method, `/api${path}`)).status, 401, `${method} ${path}`);
+  }
+  for (const [method, path] of adminOnly) {
+    assert.ok([403, 404].includes((await user.call(method, `/api${path}`)).status), `${method} ${path}`);
+  }
+});
+
+test('caricamenti e connessioni simultanee sono limitati e poi si liberano', async () => {
+  const [a, b] = [await register('ciro'), await register('dora')];
+  await befriend(a, b, 'dora');
+  const big = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]);
+  const send = (data) => a.call('POST', `/api/chats/${b.id}/media?name=f.png`, data).then((r) => r.status, () => 'chiusa');
+  const results = await Promise.all(Array.from({ length: 6 }, () => send(big)));
+  assert.ok(results.includes(201) && results.every((s) => [201, 429, 'chiusa'].includes(s)), String(results));
+  assert.equal(await send(PNG), 201, 'gli slot si liberano');
+
+  const abort = new AbortController();
+  const open = () => fetch(`${BASE}/api/events`, { headers: { Cookie: a.cookie }, signal: abort.signal });
+  for (let i = 0; i < 10; i++) assert.equal((await open()).status, 200);
+  assert.equal((await open()).status, 429);
+  abort.abort();
 });

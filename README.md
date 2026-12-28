@@ -69,6 +69,7 @@ Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
 | `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta |
 | `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
 | `MAX_UPLOAD_MB` | `25` | Dimensione massima di ogni file |
+| `MAX_STORAGE_MB` | `1000` | Spazio massimo per i file inviati da ogni utente |
 
 Dopo una modifica esegui `docker compose up -d`. Due eccezioni:
 
@@ -113,6 +114,8 @@ location / {
 ## Regole di funzionamento
 
 **Blocco del login.** Tre password errate per lo stesso utente, dallo stesso IP e nell'arco di un'ora, bloccano quell'utente per un'ora da qualsiasi IP, anche con la password corretta. Un login riuscito azzera il conteggio di quell'IP. Le sessioni già aperte restano attive. Di conseguenza, chi conosce l'email di un utente può bloccarne l'accesso di proposito: l'amministratore può sbloccarlo subito.
+
+**Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 
 **Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita.
 
