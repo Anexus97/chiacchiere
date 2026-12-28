@@ -9,9 +9,9 @@ import {
   HttpError, fail, text, id, base64, clientIp, limitByIp, limitByUser, notify, openStream, closeStreams, closeAllStreams, onlineUsers,
 } from './http.js';
 import {
-  router as conversations, MAX_UPLOAD_MB, MAX_STORAGE_MB, ensureDirect, removeUserData, resetUserKeys, contactsOf, deleteStaleUploads,
+  router as conversations, MAX_UPLOAD_MB, MAX_STORAGE_MB, ensureDirect, removeUserData, resetUserKeys, contactsOf, deleteStaleUploads, unread,
 } from './conversations.js';
-import { router as push, setupPush } from './push.js';
+import { router as push, setupPush, pushSoon } from './push.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_FAILURES = 3;
@@ -370,7 +370,14 @@ api.post('/friends', limitByUser(60, 60), async (req, res) => {
     return true;
   });
   friendsChanged(target.id, req.user.id);
+  if (!accepted) pushSoon([target.id], 'requests', unread);
   res.status(201).json({ accepted });
+});
+
+// Le richieste ricevute sono state mostrate nella rubrica.
+api.post('/friends/seen', async (req, res) => {
+  await query('UPDATE friendships SET seen = true WHERE addressee_id = $1 AND NOT seen', [req.user.id]);
+  res.json({ ok: true });
 });
 
 api.post('/friends/:id/accept', async (req, res) => {

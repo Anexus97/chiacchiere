@@ -35,7 +35,7 @@ export async function setupPush() {
   const render = async () => {
     const active = supported && Notification.permission === 'granted' && Boolean(await existing());
     $('push-text').textContent = active ? 'Attive su questo dispositivo.'
-      : supported ? 'Ricevi un avviso quando arriva un messaggio, anche ad app chiusa. Va attivato su ogni dispositivo.'
+      : supported ? 'Ricevi un avviso quando arriva un messaggio o una richiesta di amicizia, anche ad app chiusa. Va attivato su ogni dispositivo.'
       : /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.maxTouchPoints > 1
         ? 'Su iPhone e iPad le notifiche funzionano solo dopo aver aggiunto l\'app alla schermata Home: aprila da lì e torna in questa pagina.'
         : 'Questo browser non permette le notifiche.';

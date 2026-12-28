@@ -1,6 +1,10 @@
 # Chiacchiere
 
-Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker compose` avvia l'applicazione e il suo database.
+Chat privata con cifratura end-to-end, da tenere sul proprio computer o server. Un solo comando avvia tutto, database compreso.
+
+**[Provala subito](#avvio-rapido)** · [Mettila online](#metterla-online) · [Problemi comuni](#problemi-comuni) · [Configurazione](#configurazione)
+
+## Che cosa fa
 
 - Registrazione e login con email (non verificata, serve solo come identificativo)
 - Chat in tempo reale tra utenti che hanno accettato l'amicizia, e gruppi fino a 50 persone
@@ -20,99 +24,88 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 
 ## Avvio rapido
 
-Serve Docker con il plugin Compose (versione 2). L'immagine è già pronta su `ghcr.io`, per Intel/AMD e ARM: sul server bastano due file, senza codice né Dockerfile.
+Serve solo **Docker**: su Windows e Mac installa [Docker Desktop](https://www.docker.com/products/docker-desktop/) e aprilo; su Linux bastano [Docker Engine](https://docs.docker.com/engine/install/) e il plugin Compose. Funziona su processori Intel/AMD e ARM (anche Apple Silicon e Raspberry Pi a 64 bit).
 
-1. **Crea un token di sola lettura.** L'immagine è privata. Su GitHub apri *Settings → Developer settings → Personal access tokens → Tokens (classic)* e crea un token con il solo permesso `read:packages`.
-2. **Accedi al registro** (la password richiesta è il token):
-
-   ```bash
-   docker login ghcr.io -u Anexus97
-   ```
-3. **Copia in una cartella** `docker-compose.yml` e `.env.example`, rinominando il secondo in `.env`. Compila i tre valori obbligatori: `DB_PASSWORD`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`.
-4. **Avvia:**
-
-   ```bash
-   docker compose up -d --wait
-   ```
-
-L'app risponde in HTTP sulla porta 8080, ma **per usarla serve HTTPS**: i browser permettono la crittografia solo sulle pagine sicure (o su `localhost`). Configura quindi il [reverse proxy](#reverse-proxy-https) e apri l'indirizzo `https://`. Entra con l'email e la password dell'amministratore: si apre il [pannello di amministrazione](#pannello-di-amministrazione).
-
-### Con Arcane
-
-1. Nella sezione dei registri aggiungi `ghcr.io`, con utente `Anexus97` e il token come password.
-2. Crea il progetto incollando il contenuto di `docker-compose.yml` e del tuo `.env`.
-3. Esegui il deploy.
-
-### Pubblicazione su Docker Hub
-
-La stessa immagine può essere pubblicata anche su Docker Hub, dopo i test, a ogni push su `main`. Per attivarla:
-
-1. Su Docker Hub crea il repository `chiacchiere` e un *Personal access token* con permesso *Read & Write*.
-2. Su GitHub, in *Settings → Secrets and variables → Actions*, aggiungi la **variabile** `DOCKERHUB_USERNAME` con il nome utente e il **secret** `DOCKERHUB_TOKEN` con il token.
-
-Se il repository Docker Hub è pubblico, chiunque può scaricare l'immagine senza login e leggere il codice che contiene. Per usarla imposta `APP_IMAGE=tuoutente/chiacchiere` nel file `.env`: il token GitHub non serve più.
-
-### Costruire l'immagine dal codice
-
-In alternativa al registro, dalla cartella del repository:
+**1. Scarica il progetto**
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+git clone https://github.com/Anexus97/chiacchiere.git
+cd chiacchiere
 ```
 
-## Aggiornare da una versione senza cifratura
+Senza Git: nella pagina GitHub scegli *Code → Download ZIP*, estrai il file e apri un terminale in quella cartella.
 
-1. Verifica che l'app si apra già in **HTTPS**: in HTTP non è più utilizzabile.
-2. Fai un [backup](#backup). L'aggiornamento del database è automatico ma **non reversibile**: per tornare indietro serve il backup.
-3. Aggiorna e avvia. Ogni utente dovrà rientrare con la solita password e salvare il proprio codice di recupero.
+**2. Prepara la configurazione**
 
-I vecchi messaggi restano visibili con l'etichetta "Non cifrato". Ogni utente cifra i propri automaticamente aprendo le chat, appena anche l'altra persona ha effettuato l'accesso; il testo in chiaro viene poi cancellato dal database. Restano in chiaro i messaggi di chi non rientra e quelli contenuti nei backup precedenti, che conviene eliminare.
+```bash
+cp .env.example .env
+```
 
-## Configurazione
+Apri `.env` con un editor di testo e compila le tre righe obbligatorie. Per esempio:
 
-Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
+```ini
+DB_PASSWORD=unaPasswordLunga123
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=unAltraPassword456
+```
 
-| Variabile | Predefinito | Significato |
-|---|---|---|
-| `DB_PASSWORD` | obbligatoria | Password del database. Usa solo lettere e numeri, per esempio con `openssl rand -hex 24` |
-| `ADMIN_EMAIL` | obbligatoria | Email del primo amministratore |
-| `ADMIN_PASSWORD` | obbligatoria | Password del primo amministratore, minimo 8 caratteri |
-| `APP_IMAGE` | `ghcr.io/anexus97/chiacchiere` | Immagine da usare, per esempio `tuoutente/chiacchiere` per Docker Hub |
-| `APP_VERSION` | `latest` | Versione dell'immagine, per esempio `sha-1a2b3c4` |
-| `APP_PORT` | `8080` | Porta HTTP pubblicata |
-| `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta |
-| `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
-| `MAX_UPLOAD_MB` | `25` | Dimensione massima di ogni file |
-| `MAX_STORAGE_MB` | `1000` | Spazio massimo per ogni utente: file inviati e chat importate |
+Usa solo lettere e numeri nelle password: simboli come `$` creano problemi a Docker. L'email serve solo per accedere, non deve esistere davvero.
 
-Dopo una modifica esegui `docker compose up -d`. Due eccezioni:
+**3. Avvia**
 
-- `ADMIN_EMAIL` e `ADMIN_PASSWORD` valgono solo al primo avvio, quando non esiste ancora un amministratore.
-- `DB_PASSWORD` viene fissata alla creazione del database: cambiarla solo in `.env` impedisce all'app di collegarsi.
+```bash
+docker compose up -d --wait
+```
 
-## Architettura
+La prima volta scarica le immagini e può volerci qualche minuto.
 
-| Servizio | Contenuto | Porta esposta |
-|---|---|---|
-| `app` | Node.js 24, pagine web e API | HTTP, `8080` |
-| `db` | PostgreSQL 17 | nessuna |
+**4. Entra**
 
-I due servizi fanno parte dello stesso `docker-compose.yml` e comunicano tramite la rete predefinita di Compose, senza reti dichiarate a parte. I dati stanno in due volumi: `db` per il database e `media` per i file inviati.
+Apri **http://localhost:8080** e accedi con `ADMIN_EMAIL` e `ADMIN_PASSWORD`. Salva il codice di recupero che ti viene mostrato: si apre poi il [pannello di amministrazione](#pannello-di-amministrazione).
 
-## Reverse proxy HTTPS
+**5. Prova una chat**
 
-L'app parla solo HTTP: il certificato lo gestisce il tuo reverse proxy, che deve inoltrare a `http://INDIRIZZO-DEL-SERVER:8080`. Il proxy deve:
+Servono due utenti. Apri una finestra in incognito su http://localhost:8080 e scegli *Registrati*. Nell'altra finestra premi *Apri le chat*, vai in *Rubrica*, cerca il nuovo nickname e invia la richiesta di amicizia; poi accettala dalla *Rubrica* dell'altro utente e premi *Scrivi*.
 
-1. inviare `X-Forwarded-For`, altrimenti tutti gli utenti sembrano avere lo stesso IP;
-2. inviare `X-Forwarded-Proto`, così il cookie di accesso viene marcato come sicuro;
-3. accettare file di almeno `MAX_STORAGE_MB` + 100 MB, necessari per importare le chat (per le sole foto basta `MAX_UPLOAD_MB`);
-4. non chiudere le connessioni inattive prima di 30 secondi, per i messaggi in tempo reale.
+Per fermare tutto: `docker compose down`. I dati restano e li ritrovi al prossimo avvio.
 
-Esempio per nginx:
+> L'indirizzo `localhost` funziona solo dal computer su cui gira l'app. Per usarla dal telefono o da altri computer serve HTTPS: vedi [Metterla online](#metterla-online).
+
+## Problemi comuni
+
+| Che cosa succede | Che cosa fare |
+|---|---|
+| `Cannot connect to the Docker daemon` | Docker non è avviato: apri Docker Desktop e attendi che sia pronto |
+| `Imposta DB_PASSWORD nel file .env` (o un'altra variabile) | Manca il file `.env`, oppure quella riga è vuota |
+| `port is already allocated` o `address already in use` | La porta 8080 è occupata: metti per esempio `APP_PORT=8090` in `.env`, riavvia e apri http://localhost:8090 |
+| L'app non parte e il log dice `Amministratore iniziale non creato` | `ADMIN_EMAIL` non è valida o `ADMIN_PASSWORD` ha meno di 8 caratteri: correggi `.env` e riavvia |
+| Il log dice `password authentication failed` | `DB_PASSWORD` è stata cambiata dopo il primo avvio: rimetti quella originale. Se non hai ancora dati da conservare, `docker compose down -v` **cancella tutto** e riparti da zero |
+| La pagina dice "Serve una connessione sicura" | Stai aprendo un indirizzo `http://` diverso da `localhost`: i browser permettono la cifratura solo in [HTTPS](#metterla-online) |
+| Ho cambiato `ADMIN_PASSWORD` in `.env` ma non funziona | Vale solo al primo avvio: la password si cambia dall'app |
+| L'account è bloccato | Dopo 3 password sbagliate si aspetta un'ora, oppure lo sblocca un amministratore dal pannello |
+| Le notifiche non arrivano | Vanno attivate su ogni dispositivo. Il motivo di un invio fallito è nel log dell'app |
+
+Per riavviare dopo una modifica: `docker compose up -d --wait`. Per leggere il log: `docker compose logs app`.
+
+## Metterla online
+
+Per usarla da più dispositivi servono un dominio che punta al server e un *reverse proxy*, cioè un programma che gestisce HTTPS e inoltra le richieste all'app. Se non ne hai già uno, il più semplice è [Caddy](https://caddyserver.com/docs/install), che ottiene e rinnova il certificato da solo.
+
+**Con Caddy** sullo stesso server, il file `Caddyfile` è tutto qui:
+
+```
+chat.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+In `.env` imposta anche `APP_BIND=127.0.0.1` e riavvia, così l'app è raggiungibile solo attraverso il proxy.
+
+**Con nginx:**
 
 ```nginx
 location / {
-    proxy_pass http://INDIRIZZO-DEL-SERVER:8080;
+    proxy_pass http://127.0.0.1:8080;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_set_header Host $host;
@@ -123,11 +116,84 @@ location / {
 }
 ```
 
-> **Importante:** la porta HTTP deve essere raggiungibile solo dal reverse proxy. Chi vi accede direttamente può falsificare il proprio IP e viaggia senza cifratura. Limitala con il firewall o con `APP_BIND`. Le porte pubblicate da Docker possono scavalcare le regole di `ufw`.
+**Con altri proxy** controlla che:
+
+1. inviino `X-Forwarded-For`, altrimenti tutti gli utenti sembrano avere lo stesso IP;
+2. inviino `X-Forwarded-Proto`, così il cookie di accesso viene marcato come sicuro;
+3. accettino file di almeno `MAX_STORAGE_MB` + 100 MB, necessari per importare le chat (per le sole foto basta `MAX_UPLOAD_MB`);
+4. non chiudano le connessioni inattive prima di 30 secondi, per i messaggi in tempo reale.
+
+> **Importante:** la porta 8080 deve essere raggiungibile solo dal proxy. Chi vi accede direttamente può falsificare il proprio IP e viaggia senza HTTPS. Se il proxy è su un'altra macchina, limitala con un firewall. Attenzione: le porte pubblicate da Docker possono scavalcare le regole di `ufw`.
+
+Prima di aprirla ad altri: cambia la password dell'amministratore dall'app, decidi dal pannello se lasciare aperte le registrazioni e imposta un [backup](#backup) regolare.
+
+## Configurazione
+
+Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
+
+| Variabile | Predefinito | Significato |
+|---|---|---|
+| `DB_PASSWORD` | obbligatoria | Password del database. Usa solo lettere e numeri, per esempio con `openssl rand -hex 24` |
+| `ADMIN_EMAIL` | obbligatoria | Email del primo amministratore |
+| `ADMIN_PASSWORD` | obbligatoria | Password del primo amministratore, minimo 8 caratteri |
+| `APP_IMAGE` | `ghcr.io/anexus97/chiacchiere` | Immagine da scaricare |
+| `APP_VERSION` | `latest` | Versione dell'immagine, per esempio `sha-1a2b3c4` |
+| `APP_PORT` | `8080` | Porta HTTP pubblicata |
+| `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta. Con `127.0.0.1` è raggiungibile solo dallo stesso computer |
+| `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
+| `MAX_UPLOAD_MB` | `25` | Dimensione massima di ogni file |
+| `MAX_STORAGE_MB` | `1000` | Spazio massimo per ogni utente: file inviati e chat importate |
+
+Dopo una modifica esegui `docker compose up -d --wait`. Due eccezioni:
+
+- `ADMIN_EMAIL` e `ADMIN_PASSWORD` valgono solo al primo avvio, quando non esiste ancora un amministratore.
+- `DB_PASSWORD` viene fissata alla creazione del database: cambiarla solo in `.env` impedisce all'app di collegarsi.
+
+## Operazioni comuni
+
+```bash
+docker compose ps              # stato
+docker compose logs -f app     # log dell'app
+docker compose down            # ferma tutto, i dati restano
+docker compose down -v         # ferma tutto e CANCELLA tutti i dati
+```
+
+### Aggiornamento
+
+Fai prima un backup, poi:
+
+```bash
+docker compose pull
+docker compose up -d --wait
+```
+
+Per tornare a una versione precedente imposta `APP_VERSION` nel file `.env` ed esegui di nuovo il secondo comando.
+
+### Backup
+
+Su Windows usa Git Bash o WSL: PowerShell può rovinare i file creati con `>`.
+
+```bash
+mkdir -p backup
+docker compose exec -T db pg_dump -U chiacchiere -Fc chiacchiere > backup/db.dump
+docker compose exec -T app tar -C /data -cf - media > backup/media.tar
+```
+
+### Ripristino
+
+Sostituisce i dati attuali con quelli del backup.
+
+```bash
+docker compose stop app
+docker compose up -d --wait db
+docker compose exec -T db pg_restore -U chiacchiere -d chiacchiere --clean --if-exists < backup/db.dump
+docker compose run --rm -T --no-deps app tar -C /data -xf - < backup/media.tar
+docker compose up -d --wait
+```
 
 ## Installare l'app sul telefono
 
-Serve l'indirizzo HTTPS. Chiacchiere si apre poi a tutto schermo, con la sua icona.
+Serve un indirizzo [HTTPS](#metterla-online). Chiacchiere si apre poi a tutto schermo, con la sua icona.
 
 - **Android, Chrome ed Edge:** *Impostazioni → Installa l'app*, oppure la voce *Installa app* nel menu del browser.
 - **iPhone e iPad:** *Condividi → Aggiungi alla schermata Home*. Al primo avvio bisogna accedere di nuovo.
@@ -138,8 +204,9 @@ Senza connessione compare solo un avviso: messaggi e codice dell'app non vengono
 
 Ogni utente le attiva da *Impostazioni → Notifiche*, su ciascun dispositivo. Su iPhone e iPad (iOS 16.4 o successivo) bisogna prima aggiungere l'app alla schermata Home e aprirla da lì.
 
-- L'avviso dice solo quanti messaggi ci sono da leggere: mai il mittente o il testo.
-- Parte dopo 2 secondi, e solo se nel frattempo il messaggio non è stato letto.
+- Arrivano per i nuovi messaggi e per le richieste di amicizia.
+- L'avviso dice solo quanti ce ne sono: mai da chi arrivano o che cosa dicono.
+- Parte dopo 2 secondi, e solo se nel frattempo il messaggio o la richiesta non sono già stati visti.
 - Uscendo dall'account le notifiche si fermano; riprendono al nuovo accesso.
 - Non c'è nulla da configurare: le chiavi si creano al primo avvio e stanno nel database, quindi anche nei backup.
 
@@ -155,7 +222,7 @@ Si trova all'indirizzo `/admin`, ha un menu proprio e si apre da solo quando un 
 
 L'amministratore non può leggere le chat degli altri. Nessuno può togliere il ruolo a sé stesso, quindi resta sempre almeno un amministratore.
 
-## Regole di funzionamento
+## Come funziona nel dettaglio
 
 **Blocco del login.** Tre password errate per lo stesso utente, dallo stesso IP e nell'arco di un'ora, bloccano quell'utente per un'ora da qualsiasi IP, anche con la password corretta. Un login riuscito azzera il conteggio di quell'IP. Le sessioni già aperte restano attive. Di conseguenza, chi conosce l'email di un utente può bloccarne l'accesso di proposito: l'amministratore può sbloccarlo subito.
 
@@ -204,62 +271,36 @@ Tutto avviene nel browser con WebCrypto:
 - la password scritta in `ADMIN_PASSWORD` è nota a chi gestisce il server: cambiala dalle Impostazioni dopo il primo accesso;
 - il codice non è stato verificato da esperti indipendenti.
 
-## Operazioni comuni
+## Per chi sviluppa
 
-```bash
-docker compose ps              # stato
-docker compose logs -f app     # log dell'app
-docker compose down            # ferma tutto, i dati restano
-docker compose down -v         # ferma tutto e CANCELLA tutti i dati
-```
-
-### Aggiornamento
-
-Fai prima un backup, poi:
-
-```bash
-docker compose pull
-docker compose up -d --wait
-```
-
-Per tornare a una versione precedente imposta `APP_VERSION` nel file `.env` ed esegui di nuovo il secondo comando.
-
-### Backup
-
-```bash
-mkdir -p backup
-docker compose exec -T db pg_dump -U chiacchiere -Fc chiacchiere > backup/db.dump
-docker compose exec -T app tar -C /data -cf - media > backup/media.tar
-```
-
-### Ripristino
-
-Sostituisce i dati attuali con quelli del backup.
-
-```bash
-docker compose stop app
-docker compose up -d --wait db
-docker compose exec -T db pg_restore -U chiacchiere -d chiacchiere --clean --if-exists < backup/db.dump
-docker compose run --rm -T --no-deps app tar -C /data -xf - < backup/media.tar
-docker compose up -d --wait
-```
-
-## Struttura del progetto
+L'app è composta da due container: `app` (Node.js 24, pagine web e API, porta 8080) e `db` (PostgreSQL 17, senza porte esposte). I dati stanno in due volumi: `db` per il database e `media` per i file inviati.
 
 ```
-docker-compose.yml   servizi app e db, con l'immagine di ghcr.io
+docker-compose.yml         servizi app e db, con l'immagine già pronta
 docker-compose.build.yml   variante che costruisce l'immagine dal codice
-Dockerfile           immagine dell'applicazione
-src/                 server: API, database, smistamento dei dati cifrati
-public/              pagine web, stile, crittografia e script
-test/                test automatici
-.github/workflows/   collaudo con Docker a ogni push
+Dockerfile                 immagine dell'applicazione
+src/                       server: API, database, smistamento dei dati cifrati
+public/                    pagine web, stile, crittografia e script
+test/                      test automatici
+.github/workflows/         collaudo con Docker a ogni push
 ```
 
-## Test
+**Costruire l'immagine dal codice**, per provare le proprie modifiche:
 
-A ogni push su `main` GitHub Actions avvia i container e prova l'applicazione, il backup e il ripristino. Solo se tutto passa pubblica la nuova immagine. Per eseguire i test a mano serve Node.js 22 o successivo, e un'istanza **di prova**, perché creano utenti fittizi:
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+```
+
+**Test.** Servono Node.js 22 o successivo e un'istanza **di prova**, perché creano utenti fittizi:
 
 ```bash
 BASE_URL=http://localhost:8080 ADMIN_EMAIL=... ADMIN_PASSWORD=... npm test
 ```
+
+A ogni push su `main` GitHub Actions prova l'applicazione, il backup e il ripristino, e pubblica l'immagine solo se tutto passa.
+
+**Pubblicare una propria versione.** In un fork sostituisci il nome dell'immagine `ghcr.io/...` in `.github/workflows/docker.yml`, `docker-compose.yml` e `.env.example`. Per pubblicare anche su Docker Hub aggiungi, in *Settings → Secrets and variables → Actions*, la variabile `DOCKERHUB_USERNAME` e il secret `DOCKERHUB_TOKEN`.
+
+## Licenza
+
+[MIT](LICENSE): puoi usare, modificare e ridistribuire il progetto liberamente, mantenendo la nota di copyright. È fornito senza garanzie.

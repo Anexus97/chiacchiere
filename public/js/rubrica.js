@@ -68,9 +68,20 @@ field.oninput = () => {
   else timer = setTimeout(search, 300);
 };
 
+// Le richieste che si stanno guardando non devono più generare notifiche.
+let unseen = false;
+function markSeen() {
+  if (!unseen || document.visibilityState !== 'visible') return;
+  unseen = false;
+  api('/friends/seen', { method: 'POST' }).catch(() => { unseen = true; });
+}
+document.addEventListener('visibilitychange', markSeen);
+
 async function load() {
   const data = await api('/friends');
   ({ friends } = data);
+  unseen = data.incoming.length > 0;
+  markSeen();
   showFriends();
   if (searched) await search();
   $('incoming-card').hidden = !data.incoming.length;

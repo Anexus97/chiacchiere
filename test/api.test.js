@@ -532,14 +532,33 @@ test('notifiche push: iscrizione e riassunto dei messaggi non letti', async () =
   assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200);
   assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200, 'ripetibile');
   await b.ok('DELETE', '/api/push');
-  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 0, chats: [] });
+  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 0, chats: [], requests: 0 });
   await a.session.send(chat, 'uno');
   await a.session.send(chat, 'due');
-  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 2, chats: [chat] });
+  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 2, chats: [chat], requests: 0 });
   assert.equal((await a.ok('GET', '/api/push/unread')).count, 0, 'i propri messaggi non contano');
   assert.equal((await d.ok('GET', '/api/push/unread')).count, 0, 'gli altri non vedono nulla');
   await b.ok('POST', `/api/conversations/${chat}/read`);
   assert.equal((await b.ok('GET', '/api/push/unread')).count, 0);
+});
+
+test('notifiche push: le richieste di amicizia contano finché non si guardano', async () => {
+  const [a, b, d] = await registerAll('rich1', 'rich2', 'rich3');
+  const requests = async (u) => (await u.ok('GET', '/api/push/unread')).requests;
+  await a.ok('POST', '/api/friends', { user: nick('rich2') });
+  assert.deepEqual([await requests(a), await requests(b), await requests(d)], [0, 1, 0], 'solo per chi la riceve');
+  await a.ok('POST', '/api/friends/seen');
+  assert.equal(await requests(b), 1, 'chi la invia non può segnarla come vista');
+  await b.ok('POST', '/api/friends/seen');
+  assert.equal(await requests(b), 0);
+  await d.ok('POST', '/api/friends', { user: nick('rich2') });
+  assert.equal(await requests(b), 1, 'solo la nuova');
+  const { outgoing } = await d.ok('GET', '/api/friends');
+  await d.ok('DELETE', `/api/friends/${outgoing[0].id}`);
+  assert.equal(await requests(b), 0, 'annullata');
+  await d.ok('POST', '/api/friends', { user: nick('rich2') });
+  assert.equal((await b.ok('POST', '/api/friends', { user: nick('rich3') })).accepted, true);
+  assert.equal(await requests(b), 0, 'accettata');
 });
 
 test('conferme di lettura: chi le disattiva non rivela nulla, ma i suoi non letti funzionano', async () => {
@@ -754,7 +773,7 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const guest = new Client();
   const user = await register('ospite');
   const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['PUT', '/me/keys'], ['PUT', '/me/recovery'],
-    ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
+    ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/seen'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
     ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout'],
     ['GET', '/push'], ['PUT', '/push'], ['DELETE', '/push'], ['GET', '/push/unread'], ['GET', '/users/search?q=te']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],

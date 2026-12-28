@@ -159,14 +159,16 @@ router.get('/conversations', async (req, res) => {
   res.json(chats);
 });
 
-// Riassunto per le notifiche push: quanti messaggi da leggere e in quali chat.
-async function unread(userId) {
+// Riassunto per le notifiche push: messaggi da leggere, in quali chat, e richieste di amicizia non ancora viste.
+export async function unread(userId) {
   const rows = await query(
     `SELECT c.id, count(*)::int AS n FROM conversation_members me
      JOIN conversations c ON c.id = me.conversation_id JOIN messages m ON ${VISIBLE}
      WHERE me.user_id = $1 AND ${ACCESS} AND m.owner_id IS NULL AND m.id > me.last_read_id AND m.sender_id <> $1
      GROUP BY c.id`, [userId]);
-  return { count: rows.reduce((sum, r) => sum + r.n, 0), chats: rows.map((r) => r.id) };
+  const [{ requests }] = await query(
+    'SELECT count(*)::int AS requests FROM friendships WHERE addressee_id = $1 AND NOT accepted AND NOT seen', [userId]);
+  return { count: rows.reduce((sum, r) => sum + r.n, 0), chats: rows.map((r) => r.id), requests };
 }
 router.get('/push/unread', async (req, res) => res.json(await unread(req.user.id)));
 
@@ -348,7 +350,7 @@ router.post('/conversations/:id/messages', limitMessages, async (req, res) => {
   });
   const members = await memberIds(query, req.chat.id);
   notify(members, 'message', message);
-  pushSoon(members.filter((userId) => userId !== req.user.id), async (userId) => (await unread(userId)).count > 0);
+  pushSoon(members.filter((userId) => userId !== req.user.id), 'count', unread);
   res.status(201).json(message);
 });
 

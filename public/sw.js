@@ -26,16 +26,19 @@ self.addEventListener('fetch', (e) => {
 
 /* ---------- Notifiche push ---------- */
 
-// L'avviso arriva vuoto: quanti messaggi ci sono lo si chiede al server. Testo e mittente non compaiono mai.
+// L'avviso arriva vuoto: che cosa c'è di nuovo lo si chiede al server. Testo e nomi non compaiono mai.
 self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
-    const { count = 0, chats = [] } = await fetch('/api/push/unread', { signal: AbortSignal.timeout(8000) })
+    const { count = 0, chats = [], requests = 0 } = await fetch('/api/push/unread', { signal: AbortSignal.timeout(8000) })
       .then((res) => (res.ok ? res.json() : {})).catch(() => ({}));
+    const parts = [];
+    if (count) parts.push(count > 1 ? `${count} messaggi non letti` : 'Nuovo messaggio');
+    if (requests) parts.push(requests > 1 ? `${requests} richieste di amicizia` : 'Nuova richiesta di amicizia');
     // Il browser pretende che a ogni avviso corrisponda una notifica, anche se nel frattempo si è letto tutto.
     await self.registration.showNotification('Chiacchiere', {
-      body: count > 1 ? `${count} messaggi non letti` : 'Nuovo messaggio',
+      body: parts.join(' · ') || 'Ci sono novità',
       icon: '/icons/icon-192.png', lang: 'it', tag: 'messaggi', renotify: true,
-      data: { url: chats.length === 1 ? `/#${chats[0]}` : '/' },
+      data: { url: requests && !count ? '/rubrica' : chats.length === 1 ? `/#${chats[0]}` : '/' },
     });
   })());
 });

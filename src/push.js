@@ -46,19 +46,22 @@ async function deliver({ endpoint, contact }) {
   await res.body?.cancel().catch(() => {});
 }
 
-const waiting = new Set(); // utenti con un avviso già in partenza
-// Avvisa tra poco, ma solo se a quel punto "hasUnread" dice che c'è ancora qualcosa da leggere.
-export function pushSoon(userIds, hasUnread) {
+const waiting = new Map(); // utente -> motivi dell'avviso in partenza: 'count' (messaggi) o 'requests' (amicizia)
+// Avvisa tra poco, ma solo se a quel punto il riassunto dice che per quel motivo c'è ancora qualcosa di nuovo.
+export function pushSoon(userIds, reason, summary) {
   for (const userId of userIds) {
-    if (waiting.has(userId)) continue;
-    waiting.add(userId);
+    if (waiting.has(userId)) { waiting.get(userId).add(reason); continue; }
+    const reasons = new Set([reason]);
+    waiting.set(userId, reasons);
     setTimeout(async () => {
       waiting.delete(userId);
       try {
         const targets = await query(
           `SELECT p.endpoint, p.contact FROM push_subscriptions p JOIN sessions s ON s.token_hash = p.session
            WHERE s.user_id = $1 AND s.expires_at > now()`, [userId]);
-        if (!targets.length || !(await hasUnread(userId))) return;
+        if (!targets.length) return;
+        const news = await summary(userId);
+        if (![...reasons].some((r) => news[r] > 0)) return;
         await Promise.all(targets.map((t) => deliver(t).catch((err) => console.error('Notifica non inviata:', err.message))));
       } catch (err) { console.error('Notifiche:', err.message); }
     }, DELAY).unref();

@@ -94,6 +94,10 @@ export const migrate = () => transaction((q) => q(`
   CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair
     ON friendships (least(requester_id, addressee_id), greatest(requester_id, addressee_id));
 
+  -- Richieste già viste nella rubrica: non generano più notifiche. Quelle precedenti a questa colonna contano come viste.
+  ALTER TABLE friendships ADD COLUMN IF NOT EXISTS seen boolean NOT NULL DEFAULT true;
+  ALTER TABLE friendships ALTER COLUMN seen SET DEFAULT false;
+
   -- user_a e user_b solo per le chat a due. epoch: versione della chiave in uso.
   CREATE TABLE IF NOT EXISTS conversations (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
