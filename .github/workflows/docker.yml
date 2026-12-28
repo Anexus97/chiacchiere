@@ -33,6 +33,14 @@ jobs:
           test "$(docker compose exec -T app id -un)" = node
       - name: Test
         run: npm test
+      - name: Nessun messaggio in chiaro nel database o nei file
+        run: |
+          docker compose exec -T db pg_dump -U chiacchiere --inserts chiacchiere > dump.sql
+          grep -c 'INTO public.messages' dump.sql
+          ! grep -E 'MESSAGGIO-SEGRETO|password-di-prova|quattro|rieccomi' dump.sql
+          test -n "$(docker compose exec -T app ls /data/media)"
+          ! docker compose exec -T app grep -rlE 'MESSAGGIO-SEGRETO|PNG|IHDR' /data/media
+          rm dump.sql
       - name: Backup, cancellazione e ripristino
         run: |
           count() { docker compose exec -T db psql -U chiacchiere -Atc "SELECT (SELECT count(*) FROM users) || '/' || (SELECT count(*) FROM messages)"; }

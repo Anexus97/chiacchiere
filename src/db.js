@@ -21,66 +21,139 @@ export async function transaction(fn) {
   }
 }
 
-export async function migrate() {
-  await transaction((q) => q(`
-    SET LOCAL statement_timeout = 0;
-    CREATE TABLE IF NOT EXISTS users (
-      id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      email text NOT NULL UNIQUE,
-      nickname text NOT NULL,
-      password_hash text NOT NULL,
-      is_admin boolean NOT NULL DEFAULT false,
-      text_size text NOT NULL DEFAULT 'medium',
-      chat_background text NOT NULL DEFAULT 'default',
-      locked_until timestamptz,
-      created_at timestamptz NOT NULL DEFAULT now()
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS users_nickname_key ON users (lower(nickname));
+export const migrate = () => transaction((q) => q(`
+  SET LOCAL statement_timeout = 0;
 
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash text PRIMARY KEY,
-      user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
-      expires_at timestamptz NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+  CREATE TABLE IF NOT EXISTS users (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email text NOT NULL UNIQUE,
+    nickname text NOT NULL,
+    password_hash text NOT NULL,
+    is_admin boolean NOT NULL DEFAULT false,
+    text_size text NOT NULL DEFAULT 'medium',
+    chat_background text NOT NULL DEFAULT 'default',
+    locked_until timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS users_nickname_key ON users (lower(nickname));
+  -- auth_salt NULL: account precedente alla cifratura, aggiornato al primo login.
+  -- private_key e recovery_key contengono la chiave privata cifrata nel browser.
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_salt text;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS public_key text;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS private_key text;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key text;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_password boolean NOT NULL DEFAULT false;
 
-    CREATE TABLE IF NOT EXISTS login_failures (
-      id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
-      ip text NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now()
-    );
-    CREATE INDEX IF NOT EXISTS login_failures_user_ip ON login_failures (user_id, ip);
+  CREATE TABLE IF NOT EXISTS server_secret (id boolean PRIMARY KEY DEFAULT true CHECK (id), value text NOT NULL);
+  INSERT INTO server_secret (value) VALUES (gen_random_uuid()::text || gen_random_uuid()::text) ON CONFLICT DO NOTHING;
 
-    CREATE TABLE IF NOT EXISTS friendships (
-      id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      requester_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
-      addressee_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
-      accepted boolean NOT NULL DEFAULT false,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      CHECK (requester_id <> addressee_id)
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair
-      ON friendships (least(requester_id, addressee_id), greatest(requester_id, addressee_id));
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash text PRIMARY KEY,
+    user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 
-    CREATE TABLE IF NOT EXISTS messages (
-      id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      sender_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
-      recipient_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
-      body text NOT NULL DEFAULT '',
-      media_key text,
-      media_name text,
-      media_type text,
-      media_size bigint NOT NULL DEFAULT 0,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      read_at timestamptz
-    );
-    -- owner_id: valorizzato solo nei messaggi importati, visibili al solo proprietario.
-    ALTER TABLE messages ADD COLUMN IF NOT EXISTS uid uuid NOT NULL DEFAULT gen_random_uuid();
-    ALTER TABLE messages ADD COLUMN IF NOT EXISTS owner_id integer REFERENCES users ON DELETE CASCADE;
-    CREATE INDEX IF NOT EXISTS messages_pair_time
-      ON messages (least(sender_id, recipient_id), greatest(sender_id, recipient_id), created_at, id);
-    CREATE INDEX IF NOT EXISTS messages_owner ON messages (owner_id) WHERE owner_id IS NOT NULL;
-    DROP INDEX IF EXISTS messages_pair;
-  `));
-}
+  CREATE TABLE IF NOT EXISTS login_failures (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    ip text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS login_failures_user_ip ON login_failures (user_id, ip);
+
+  CREATE TABLE IF NOT EXISTS friendships (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    requester_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    addressee_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    accepted boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (requester_id <> addressee_id)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair
+    ON friendships (least(requester_id, addressee_id), greatest(requester_id, addressee_id));
+
+  -- user_a e user_b solo per le chat a due. epoch: versione della chiave in uso.
+  CREATE TABLE IF NOT EXISTS conversations (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_a integer REFERENCES users ON DELETE CASCADE,
+    user_b integer REFERENCES users ON DELETE CASCADE,
+    epoch integer NOT NULL DEFAULT 0,
+    rekey_needed boolean NOT NULL DEFAULT true,
+    name text,
+    name_epoch integer,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((user_a IS NULL AND user_b IS NULL) OR user_a < user_b),
+    UNIQUE (user_a, user_b)
+  );
+  CREATE TABLE IF NOT EXISTS conversation_members (
+    conversation_id integer NOT NULL REFERENCES conversations ON DELETE CASCADE,
+    user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    is_admin boolean NOT NULL DEFAULT false,
+    joined_epoch integer NOT NULL DEFAULT 0,
+    joined_at timestamptz NOT NULL DEFAULT now(),
+    last_read_id integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (conversation_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS conversation_members_user ON conversation_members (user_id);
+  -- La chiave della chat, cifrata una volta per ogni membro.
+  CREATE TABLE IF NOT EXISTS conversation_keys (
+    conversation_id integer NOT NULL REFERENCES conversations ON DELETE CASCADE,
+    epoch integer NOT NULL,
+    user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    wrapped text NOT NULL,
+    sender_id integer NOT NULL,
+    sender_key text NOT NULL,
+    PRIMARY KEY (conversation_id, epoch, user_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sender_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    body text NOT NULL DEFAULT '',
+    media_key text,
+    media_name text,
+    media_type text,
+    media_size bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  -- owner_id: valorizzato solo nei messaggi importati, visibili al solo proprietario.
+  -- ciphertext NULL: messaggio precedente alla cifratura, ancora leggibile in body.
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS uid uuid NOT NULL DEFAULT gen_random_uuid();
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS owner_id integer REFERENCES users ON DELETE CASCADE;
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS conversation_id integer REFERENCES conversations ON DELETE CASCADE;
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS epoch integer NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS ciphertext text;
+
+  -- Aggiornamento dalle versioni senza cifratura né gruppi.
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name = 'recipient_id') THEN
+      INSERT INTO conversations (user_a, user_b)
+        SELECT least(sender_id, recipient_id), greatest(sender_id, recipient_id) FROM messages
+        UNION SELECT least(requester_id, addressee_id), greatest(requester_id, addressee_id) FROM friendships WHERE accepted
+        ON CONFLICT DO NOTHING;
+      UPDATE messages m SET conversation_id = c.id FROM conversations c
+        WHERE c.user_a = least(m.sender_id, m.recipient_id) AND c.user_b = greatest(m.sender_id, m.recipient_id);
+      INSERT INTO conversation_members (conversation_id, user_id, last_read_id)
+        SELECT c.id, u.id, coalesce((SELECT max(m.id) FROM messages m WHERE m.conversation_id = c.id
+          AND m.recipient_id = u.id AND m.read_at IS NOT NULL AND m.owner_id IS NULL), 0)
+        FROM conversations c JOIN users u ON u.id IN (c.user_a, c.user_b)
+        ON CONFLICT DO NOTHING;
+      ALTER TABLE messages DROP COLUMN recipient_id, DROP COLUMN read_at;
+    END IF;
+  END $$;
+  ALTER TABLE messages ALTER COLUMN conversation_id SET NOT NULL;
+  CREATE INDEX IF NOT EXISTS messages_time ON messages (conversation_id, created_at, id);
+  CREATE UNIQUE INDEX IF NOT EXISTS messages_uid ON messages (conversation_id, uid) WHERE owner_id IS NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS messages_owner_uid ON messages (owner_id, conversation_id, uid) WHERE owner_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS messages_sender ON messages (sender_id);
+
+  -- File caricati e non ancora collegati a un messaggio.
+  CREATE TABLE IF NOT EXISTS uploads (
+    key text PRIMARY KEY,
+    user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,
+    size bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+`));

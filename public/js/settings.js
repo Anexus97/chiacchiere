@@ -1,6 +1,21 @@
-import { $, el, api, start, setStatus, applyBackground, formatBytes, importSummary } from './common.js';
+import { $, el, api, start, setStatus, applyBackground, formatBytes, saveFile } from './common.js';
+import { derivePassword, newSalt, newRecoveryCode, recoveryKey, lockSecret, unlockSecret } from './crypto.js';
+import { pinsFor } from './keystore.js';
+import { ChatSession } from './session.js';
+import { exportChats, importChats, importSummary } from './archive.js';
 
-const { me } = await start();
+const { me, events, privateKey } = await start();
+const session = new ChatSession({ api, me, privateKey, pins: pinsFor(me.id) });
+await session.load();
+events.addEventListener('conversations', () => session.load().catch(() => {}));
+
+// Verifica la password e apre la chiave privata, senza inviare al server né l'una né l'altra.
+async function unlock(password) {
+  const current = await derivePassword(password, me.salt);
+  try {
+    return { currentAuth: current.auth, secret: await unlockSecret(me.privateKey, current.key, me.publicKey) };
+  } catch { throw new Error('La password attuale non è corretta.'); }
+}
 const form = $('profile');
 const names = { default: 'Predefinito', sand: 'Sabbia', sage: 'Salvia', sky: 'Cielo', rose: 'Rosa', lilac: 'Lilla', night: 'Notte' };
 
@@ -35,20 +50,27 @@ form.onsubmit = async (e) => {
   } catch (err) { setStatus(err.message, true); }
 };
 
+const showArchive = (message, isError) => setStatus(message, isError, 'archive-status');
+async function archiveTask(task) {
+  $('import').disabled = $('export').disabled = true;
+  try { showArchive(await task()); } catch (err) { showArchive(err.message, true); }
+  $('import').disabled = $('export').disabled = false;
+}
+$('export').onclick = () => archiveTask(async () => {
+  const zip = await exportChats(session, await session.load(), (n) => showArchive(`Messaggi elaborati: ${n}…`));
+  saveFile(zip, `chiacchiere-tutte-${new Date().toISOString().slice(0, 10)}.zip`);
+  return 'Esportazione completata.';
+});
 $('import').onclick = () => $('import-file').click();
-$('import-file').onchange = async () => {
+$('import-file').onchange = () => {
   const [file] = $('import-file').files;
   $('import-file').value = '';
-  if (!file) return;
-  const show = (message, isError) => setStatus(message, isError, 'archive-status');
-  $('import').disabled = true;
-  show('Importazione in corso…');
-  try {
-    if (file.size > me.maxImportMb * 1024 * 1024) throw new Error(`Il file supera il limite di ${me.maxImportMb} MB.`);
-    show(importSummary(await api('/import', { method: 'POST', raw: file })));
+  if (file) archiveTask(async () => {
+    showArchive('Importazione in corso…');
+    const result = await importChats(session, file, { progress: (n) => showArchive(`Messaggi importati: ${n}…`) });
     await loadStorage();
-  } catch (err) { show(err.message, true); }
-  $('import').disabled = false;
+    return importSummary(result);
+  });
 };
 
 $('password').onsubmit = async (e) => {
@@ -57,10 +79,28 @@ $('password').onsubmit = async (e) => {
   const show = (message, isError) => setStatus(message, isError, 'password-status');
   if (newPassword !== repeat) { show('Le due nuove password non coincidono.', true); return; }
   try {
-    await api('/me/password', { method: 'POST', body: { currentPassword, newPassword } });
+    const { currentAuth, secret } = await unlock(currentPassword);
+    const salt = newSalt();
+    const next = await derivePassword(newPassword, salt);
+    const locked = await lockSecret(secret, next.key, me.publicKey);
+    await api('/me/password', { method: 'POST', body: { currentAuth, auth: next.auth, salt, privateKey: locked } });
+    Object.assign(me, { salt, privateKey: locked });
     $('password').reset();
     show('Password cambiata. Gli altri dispositivi sono stati disconnessi.');
   } catch (err) { show(err.message, true); }
+};
+
+$('recovery').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const { currentAuth, secret } = await unlock(e.target.password.value);
+    const code = newRecoveryCode();
+    await api('/me/recovery', { method: 'PUT', body: { currentAuth, recoveryKey: await lockSecret(secret, await recoveryKey(code), me.publicKey) } });
+    e.target.reset();
+    $('code').textContent = code;
+    $('code').hidden = false;
+    setStatus('Nuovo codice attivo. Salvalo ora: non verrà più mostrato.', false, 'recovery-status');
+  } catch (err) { setStatus(err.message, true, 'recovery-status'); }
 };
 
 $('delete').onsubmit = async (e) => {
@@ -68,7 +108,8 @@ $('delete').onsubmit = async (e) => {
   $('delete-error').textContent = '';
   if (!confirm('Eliminare definitivamente il tuo account e tutte le tue chat?')) return;
   try {
-    await api('/me', { method: 'DELETE', body: { password: e.target.password.value } });
+    const { auth } = await derivePassword(e.target.password.value, me.salt);
+    await api('/me', { method: 'DELETE', body: { currentAuth: auth } });
     location.replace('/login');
   } catch (err) { $('delete-error').textContent = err.message; }
 };
@@ -84,7 +125,7 @@ async function loadStorage() {
   if (rows.length) {
     $('storage').replaceChildren(
       el('thead', {}, el('tr', {}, ...['Chat', 'Testo', 'Media inviati', 'Media ricevuti'].map((h) => el('th', { scope: 'col' }, h)))),
-      el('tbody', {}, ...rows.map((r) => el('tr', {}, el('td', {}, r.nickname),
+      el('tbody', {}, ...rows.map((r) => el('tr', {}, el('td', {}, session.chats.find((c) => c.id === r.id)?.title || 'Chat non più visibile'),
         ...[r.text, r.mediaSent, r.mediaReceived].map((n) => el('td', { className: 'number' }, formatBytes(n)))))));
   }
 }

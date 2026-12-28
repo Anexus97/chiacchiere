@@ -3,7 +3,8 @@
 Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker compose` avvia l'applicazione e il suo database.
 
 - Registrazione e login con email (non verificata, serve solo come identificativo)
-- Chat in tempo reale, visibili solo tra utenti che hanno accettato l'amicizia
+- Chat in tempo reale tra utenti che hanno accettato l'amicizia, e gruppi fino a 50 persone
+- **Cifratura end-to-end**: messaggi, file e nomi dei gruppi sono leggibili solo da chi fa parte della chat
 - Invio di immagini, video e audio, anche incollati o trascinati nella chat
 - Esportazione e importazione delle chat, singole o tutte insieme
 - Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
@@ -30,7 +31,7 @@ Serve Docker con il plugin Compose (versione 2). L'immagine è già pronta su `g
    docker compose up -d --wait
    ```
 
-L'app risponde su `http://INDIRIZZO-DEL-SERVER:8080`. Entra con l'email e la password dell'amministratore: nel menu trovi la voce **Admin**.
+L'app risponde in HTTP sulla porta 8080, ma **per usarla serve HTTPS**: i browser permettono la crittografia solo sulle pagine sicure (o su `localhost`). Configura quindi il [reverse proxy](#reverse-proxy-https) e apri l'indirizzo `https://`. Entra con l'email e la password dell'amministratore: nel menu trovi la voce **Admin**.
 
 ### Con Arcane
 
@@ -54,6 +55,14 @@ In alternativa al registro, dalla cartella del repository:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
 ```
+
+## Aggiornare da una versione senza cifratura
+
+1. Verifica che l'app si apra già in **HTTPS**: in HTTP non è più utilizzabile.
+2. Fai un [backup](#backup). L'aggiornamento del database è automatico ma **non reversibile**: per tornare indietro serve il backup.
+3. Aggiorna e avvia. Ogni utente dovrà rientrare con la solita password e salvare il proprio codice di recupero.
+
+I vecchi messaggi restano visibili con l'etichetta "Non cifrato". Ogni utente cifra i propri automaticamente aprendo le chat, appena anche l'altra persona ha effettuato l'accesso; il testo in chiaro viene poi cancellato dal database. Restano in chiaro i messaggi di chi non rientra e quelli contenuti nei backup precedenti, che conviene eliminare.
 
 ## Configurazione
 
@@ -118,31 +127,37 @@ location / {
 
 **Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 30 esportazioni e 20 importazioni all'ora, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 
-**Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita.
+**Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat a due sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita. I gruppi in comune restano.
 
-**Esportazione e importazione.** Ogni utente può esportare una chat (dalla conversazione) o tutte (dalle Impostazioni) in un file ZIP che contiene:
+**Gruppi.** Chiunque può crearne uno con i propri amici e ne diventa amministratore. Gli amministratori aggiungono i propri amici, rimuovono membri e cambiano il nome. Chi entra non vede i messaggi precedenti; chi esce o viene rimosso non può leggere quelli successivi. Se esce l'ultimo amministratore, il ruolo passa al membro più anziano.
 
-- `chiacchiere.json`, usato per l'importazione;
-- `media/`, con i file inviati e ricevuti;
-- `leggibili/`, con le chat in formato testo.
+**Eliminazione.** Un utente può eliminare solo il proprio account, confermando la password. Vengono cancellate le sue chat a due, anche per l'altra persona, e i suoi messaggi nei gruppi, che continuano a esistere. L'ultimo amministratore dell'app non può essere eliminato.
 
-Lo ZIP non è cifrato. All'importazione:
+**File.** Formati accettati: JPEG, PNG, GIF, WebP, MP4, MOV, WebM, MP3, M4A, OGG, WAV. Il formato viene riconosciuto dal contenuto, non dall'estensione. I file sono inviati come sono, quindi una foto può contenere la posizione in cui è stata scattata.
 
-- i messaggi importati sono visibili solo a chi li importa e portano l'etichetta "Importato": chi modifica il file non può quindi mettere parole in bocca agli altri nelle loro chat;
-- i messaggi già presenti non vengono duplicati;
-- le chat vengono abbinate agli amici attuali in base al nickname, quindi l'amicizia deve già esistere;
-- il file va usato così com'è, senza ricomprimerlo;
-- se qualcosa non è valido, non viene importato nulla.
+**Esportazione e importazione.** Si può esportare una chat (da **Info**) o tutte (dalle Impostazioni) in un file ZIP con `chiacchiere.json`, usato per l'importazione, `media/` con i file e `leggibili/` con le chat in formato testo. **Lo ZIP non è cifrato.** I messaggi importati sono visibili solo a chi li importa, con l'etichetta "Importato", e non vengono duplicati. Le chat vengono abbinate per nickname o nome del gruppo e devono già esistere. Il file va usato senza ricomprimerlo. Se l'importazione si interrompe basta ripeterla.
 
-Questa funzione serve ai singoli utenti e non sostituisce il backup del server.
+**Password.** Ogni utente può cambiarla dalle Impostazioni: gli altri dispositivi vengono disconnessi. Chi la dimentica riceve dall'amministratore una password temporanea e al primo accesso ne sceglie una nuova. Per rileggere i messaggi precedenti deve inserire il **codice di recupero**; senza, li perde. Conviene avere almeno due amministratori.
 
-**Eliminazione.** Un utente può eliminare solo il proprio account, confermando la password. Vengono cancellate anche tutte le sue chat e i file, pure per gli altri partecipanti. L'ultimo amministratore non può essere eliminato.
+## Cifratura end-to-end
 
-**File.** Formati accettati: JPEG, PNG, GIF, WebP, MP4, MOV, WebM, MP3, M4A, OGG, WAV. Il formato viene riconosciuto dal contenuto, non dall'estensione. I file sono conservati come inviati, quindi una foto può contenere la posizione in cui è stata scattata.
+Tutto avviene nel browser con WebCrypto:
 
-**Riservatezza.** Le password sono salvate solo come hash (scrypt). I messaggi **non** sono cifrati end-to-end: chi gestisce il server può leggerli nel database. La pagina amministrativa non li mostra.
+- ogni utente ha una coppia di chiavi (ECDH P-256). Quella privata è salvata sul server solo dopo essere stata cifrata con la password e, in una seconda copia, con il codice di recupero;
+- la password non viene inviata al server, che riceve solo un valore derivato (PBKDF2, 600.000 iterazioni);
+- ogni chat ha una chiave casuale (AES-256-GCM), cifrata separatamente per ogni membro e sostituita quando qualcuno entra, esce o reimposta le chiavi;
+- ogni file ha una chiave propria, contenuta nel messaggio cifrato.
 
-**Password.** Ogni utente può cambiare la propria dalle Impostazioni, indicando quella attuale: gli altri dispositivi vengono disconnessi. Chi la dimentica deve rivolgersi all'amministratore, che dalla pagina Admin ne imposta una nuova: l'utente viene sbloccato e disconnesso ovunque. Conviene avere almeno due amministratori, perché nessun altro può reimpostare la password dell'unico amministratore.
+**Che cosa vede chi gestisce il server:** email, nickname, amicizie, membri dei gruppi, orari, chi scrive a chi, numero e dimensione di messaggi e file. Non vede testi, file, nomi dei file e dei gruppi.
+
+**Limiti da conoscere:**
+
+- il codice dell'app arriva dal server: chi ne prende il controllo potrebbe distribuire una versione modificata che legge i messaggi. È un limite di tutte le app web cifrate;
+- per escludere che il server abbia sostituito le chiavi, si confronta il **codice di sicurezza** in **Info**. Se cambia, l'app avvisa;
+- una password debole può essere indovinata da chi ottiene una copia del database;
+- chi ruba la chiave privata di un utente può leggere anche i suoi messaggi passati (non c'è *forward secrecy*, a differenza di Signal);
+- la password scritta in `ADMIN_PASSWORD` è nota a chi gestisce il server: cambiala dalle Impostazioni dopo il primo accesso;
+- il codice non è stato verificato da esperti indipendenti.
 
 ## Operazioni comuni
 
@@ -190,8 +205,8 @@ docker compose up -d --wait
 docker-compose.yml   servizi app e db, con l'immagine di ghcr.io
 docker-compose.build.yml   variante che costruisce l'immagine dal codice
 Dockerfile           immagine dell'applicazione
-src/                 server: API, database, sicurezza, file
-public/              pagine web, stile e script
+src/                 server: API, database, smistamento dei dati cifrati
+public/              pagine web, stile, crittografia e script
 test/                test automatici
 .github/workflows/   collaudo con Docker a ogni push
 ```

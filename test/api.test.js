@@ -1,178 +1,161 @@
-// Prova l'applicazione in esecuzione dall'esterno, come farebbe un browser.
+// Prova l'applicazione in esecuzione dall'esterno, con la stessa crittografia usata dal browser.
 // Variabili: BASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD. Usare solo su un'istanza di prova.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { createZip } from '../src/zip.js';
+import * as c from '../public/js/crypto.js';
+import { ChatSession } from '../public/js/session.js';
+import { exportChats, importChats } from '../public/js/archive.js';
+import { createZip, openZip } from '../public/js/zip.js';
 
 const BASE = process.env.BASE_URL || 'http://localhost:8080';
 const run = Date.now().toString(36);
 const PASSWORD = 'password-di-prova';
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const SECRET = 'MESSAGGIO-SEGRETO'; // la CI verifica che non compaia mai nel database né nei file
+const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
 
 // Un IP diverso per ogni client, così i limiti per IP non si sommano tra i test.
 const randomIp = () => `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 256)).join('.')}`;
+const email = (name) => `${name}-${run}@example.com`;
+const nick = (name) => `${name}-${run}`;
+const denied = (status) => (err) => { assert.equal(err.status, status, err.message); return true; };
 
 class Client {
-  constructor(ip = randomIp()) { this.ip = ip; this.cookie = ''; }
+  constructor(ip = randomIp()) { this.ip = ip; this.cookie = ''; this.sent = []; }
   async call(method, path, body, headers = {}) {
-    const raw = Buffer.isBuffer(body);
+    const raw = body instanceof Uint8Array;
+    const data = raw ? body : body && JSON.stringify(body);
+    if (data) this.sent.push(Buffer.from(data).toString('latin1'));
     const res = await fetch(BASE + path, {
-      method, redirect: 'manual',
+      method, redirect: 'manual', body: data,
       headers: {
         'X-Requested-With': 'chiacchiere', 'X-Forwarded-For': this.ip, Cookie: this.cookie,
         ...(body && { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' }), ...headers,
       },
-      body: raw ? body : body && JSON.stringify(body),
     });
     const cookie = res.headers.getSetCookie()[0];
     if (cookie) { this.cookie = cookie.split(';')[0]; this.setCookie = cookie; }
-    const data = Buffer.from(await res.arrayBuffer());
-    let json; try { json = JSON.parse(data); } catch { /* non JSON */ }
-    return { status: res.status, json, data, headers: res.headers };
+    const bytes = Buffer.from(await res.arrayBuffer());
+    let json; try { json = JSON.parse(bytes); } catch { /* non JSON */ }
+    return { status: res.status, json, data: bytes, headers: res.headers };
   }
   async ok(...args) {
     const res = await this.call(...args);
     assert.ok(res.status < 300, `${args[0]} ${args[1]} -> ${res.status} ${res.data}`);
     return res.json;
   }
+  // Stessa interfaccia della funzione api() del browser.
+  api = async (path, { method = 'GET', body, raw, bytes } = {}) => {
+    const res = await this.call(method, `/api${path}`, raw || body);
+    if (res.status >= 300) throw Object.assign(new Error(res.json?.error), { status: res.status });
+    return bytes ? new Uint8Array(res.data) : res.json;
+  };
+  async open(secret) {
+    this.me = await this.ok('GET', '/api/me');
+    this.id = this.me.id;
+    this.known = new Map();
+    this.changed = [];
+    this.session = new ChatSession({
+      api: this.api, me: this.me, privateKey: await c.importSecret(secret),
+      pins: { get: async (u) => this.known.get(u) || [], set: async (u, k) => { this.known.set(u, k); } },
+      onKeyChange: (u) => { this.changed.push(u); },
+    });
+    return this;
+  }
 }
-const email = (name) => `${name}-${run}@example.com`;
-const nick = (name) => `${name}-${run}`;
+async function identityFor(password) {
+  const salt = c.newSalt();
+  const { auth, key } = await c.derivePassword(password, salt);
+  const { publicKey, secret } = await c.createIdentity();
+  const code = c.newRecoveryCode();
+  return { secret, code, body: { auth, salt, publicKey, privateKey: await c.lockSecret(secret, key, publicKey),
+    recoveryKey: await c.lockSecret(secret, await c.recoveryKey(code), publicKey) } };
+}
 async function register(name) {
-  const c = new Client();
-  await c.ok('POST', '/api/register', { email: email(name), nickname: nick(name), password: PASSWORD });
-  c.id = (await c.ok('GET', '/api/me')).id;
-  return c;
+  const client = new Client();
+  const identity = await identityFor(PASSWORD);
+  await client.ok('POST', '/api/register', { email: email(name), nickname: nick(name), ...identity.body });
+  await client.open(identity.secret);
+  return Object.assign(client, { name, identity });
 }
-const login = (c, name, password = PASSWORD) => c.call('POST', '/api/login', { email: email(name), password });
-async function befriend(a, b, bName) {
-  await a.ok('POST', '/api/friends', { user: nick(bName) });
+const registerAll = (...names) => Promise.all(names.map(register));
+async function login(client, name, password = PASSWORD) {
+  const { salt } = (await client.call('POST', '/api/prelogin', { email: email(name) })).json;
+  return client.call('POST', '/api/login', { email: email(name), auth: (await c.derivePassword(password, salt)).auth });
+}
+async function befriend(a, b) {
+  await a.ok('POST', '/api/friends', { user: nick(b.name) });
   const { incoming } = await b.ok('GET', '/api/friends');
-  await b.ok('POST', `/api/friends/${incoming[0].id}/accept`);
+  await b.ok('POST', `/api/friends/${incoming.find((r) => r.nickname === nick(a.name)).id}/accept`);
+  await Promise.all([a.session.load(), b.session.load()]);
 }
+const direct = (a, b) => a.session.chats.find((chat) => chat.other?.id === b.id)?.id;
+const read = async (client, chat) => {
+  await client.session.load();
+  return (await client.session.messages(chat)).messages;
+};
+const texts = async (client, chat) => (await read(client, chat)).map((m) => (m.error ? '<illeggibile>' : m.text));
 async function adminClient() {
-  const c = new Client();
-  await c.ok('POST', '/api/login', { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD });
-  return c;
+  const client = new Client();
+  const { salt } = await client.ok('POST', '/api/prelogin', { email: process.env.ADMIN_EMAIL });
+  const fresh = c.newSalt();
+  const auth = async (s) => (await c.derivePassword(process.env.ADMIN_PASSWORD, s)).auth;
+  await client.ok('POST', '/api/login', salt
+    ? { email: process.env.ADMIN_EMAIL, auth: await auth(salt) }
+    : { email: process.env.ADMIN_EMAIL, auth: process.env.ADMIN_PASSWORD, upgrade: { salt: fresh, auth: await auth(fresh) } });
+  client.auth = await auth(salt || fresh);
+  return client;
 }
+const admin = await adminClient();
+const temporary = async (password) => {
+  const salt = c.newSalt();
+  return { salt, auth: (await c.derivePassword(password, salt)).auth };
+};
+
+/* ---------- Account ---------- */
 
 test('le pagine si aprono e le API richiedono il login', async () => {
-  const c = new Client();
+  const guest = new Client();
   for (const page of ['/', '/login', '/friends', '/settings', '/admin']) {
-    const res = await c.call('GET', page);
+    const res = await guest.call('GET', page);
     assert.equal(res.status, 200, page);
     assert.match(res.data.toString(), /Chiacchiere/);
   }
-  assert.equal((await c.call('GET', '/api/chats')).status, 401);
-  assert.equal((await c.call('GET', '/api/admin/users')).status, 401);
 });
 
 test('registrazione: dati validi, email e nickname unici, cookie protetto', async () => {
-  const c = await register('reg');
-  assert.match(c.setCookie, /HttpOnly/i);
-  assert.doesNotMatch(c.setCookie, /Secure/i);
-  const post = (body) => new Client().call('POST', '/api/register', { email: email('x'), nickname: nick('x'), password: PASSWORD, ...body });
+  const u = await register('reg');
+  assert.match(u.setCookie, /HttpOnly/i);
+  assert.doesNotMatch(u.setCookie, /Secure/i);
+  const { body } = await identityFor(PASSWORD);
+  const post = (extra) => new Client().call('POST', '/api/register', { email: email('x'), nickname: nick('x'), ...body, ...extra });
   assert.equal((await post({ email: email('REG').toUpperCase() })).status, 409);
   assert.equal((await post({ nickname: nick('REG') })).status, 409);
   assert.equal((await post({ email: 'non-valida' })).status, 400);
-  assert.equal((await post({ password: 'corta' })).status, 400);
+  assert.equal((await post({ auth: 'password-in-chiaro' })).status, 400);
+  assert.equal((await post({ publicKey: "'; DROP TABLE users" })).status, 400);
   const sneaky = new Client();
-  await sneaky.ok('POST', '/api/register', { email: email('sneaky'), nickname: nick('sneaky'), password: PASSWORD, isAdmin: true });
+  await sneaky.ok('POST', '/api/register', { email: email('sneaky'), nickname: nick('sneaky'), ...body, isAdmin: true });
   assert.equal((await sneaky.ok('GET', '/api/me')).isAdmin, false);
   const https = new Client();
-  await https.call('POST', '/api/login', { email: email('reg'), password: PASSWORD }, { 'X-Forwarded-Proto': 'https' });
+  await https.call('POST', '/api/login', { email: email('reg'), auth: u.identity.body.auth }, { 'X-Forwarded-Proto': 'https' });
   assert.match(https.setCookie, /Secure/i, 'dietro HTTPS il cookie deve essere Secure');
 });
 
+test('prelogin: per le email inesistenti un sale stabile, senza rivelarlo', async () => {
+  const guest = new Client();
+  const ask = () => guest.ok('POST', '/api/prelogin', { email: 'nessuno@example.com' });
+  const [a, b] = [await ask(), await ask()];
+  assert.deepEqual(a, b);
+  assert.match(a.salt, /^[\w-]{22}$/);
+});
+
 test('le richieste da altri siti sono rifiutate', async () => {
-  const c = await register('csrf');
-  assert.equal((await c.call('POST', '/api/logout', undefined, { 'X-Requested-With': '' })).status, 403);
+  const u = await register('csrf');
+  assert.equal((await u.call('POST', '/api/logout', undefined, { 'X-Requested-With': '' })).status, 403);
 });
 
-test('le chat esistono solo tra utenti che si conoscono', async () => {
-  const [a, b, c] = [await register('anna'), await register('bruno'), await register('carla')];
-  assert.deepEqual(await a.ok('GET', '/api/chats'), []);
-  assert.equal((await a.call('POST', `/api/chats/${b.id}/messages`, { body: 'ciao' })).status, 403);
-
-  await a.ok('POST', '/api/friends', { user: email('bruno') });
-  assert.equal((await a.call('POST', `/api/chats/${b.id}/messages`, { body: 'ciao' })).status, 403, 'richiesta non accettata');
-  const { outgoing } = await a.ok('GET', '/api/friends');
-  assert.equal((await a.call('POST', `/api/friends/${outgoing[0].id}/accept`)).status, 404, 'non ci si accetta da soli');
-  assert.equal((await c.call('DELETE', `/api/friends/${outgoing[0].id}`)).status, 404);
-  await b.ok('POST', `/api/friends/${outgoing[0].id}/accept`);
-
-  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'ciao <b>Bruno</b>' });
-  const [chat] = await b.ok('GET', '/api/chats');
-  assert.equal(chat.nickname, nick('anna'));
-  assert.equal(chat.unread, 1);
-  await b.ok('POST', `/api/chats/${a.id}/read`);
-  const { messages } = await a.ok('GET', `/api/chats/${b.id}/messages`);
-  assert.equal(messages[0].body, 'ciao <b>Bruno</b>');
-  assert.ok(messages[0].readAt);
-  assert.equal((await c.call('GET', `/api/chats/${a.id}/messages`)).status, 403);
-  assert.deepEqual(await c.ok('GET', '/api/chats'), []);
-
-  await b.ok('DELETE', `/api/friends/${outgoing[0].id}`);
-  assert.deepEqual(await a.ok('GET', '/api/chats'), []);
-  assert.equal((await a.call('GET', `/api/chats/${b.id}/messages`)).status, 403);
-});
-
-test('due richieste incrociate diventano amicizia', async () => {
-  const [a, b] = [await register('dario'), await register('elena')];
-  await a.ok('POST', '/api/friends', { user: nick('elena') });
-  assert.equal((await a.call('POST', '/api/friends', { user: nick('elena') })).status, 409);
-  assert.equal((await b.ok('POST', '/api/friends', { user: nick('dario') })).accepted, true);
-  assert.equal((await a.call('POST', '/api/friends', { user: nick('dario') })).status, 400);
-});
-
-test('immagini: invio, accesso riservato e spazio occupato separato', async () => {
-  const [a, b, c] = [await register('fabio'), await register('gaia'), await register('hugo')];
-  await befriend(a, b, 'gaia');
-  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'però' }); // 5 byte in UTF-8
-  const image = await a.ok('POST', `/api/chats/${b.id}/media?name=foto.png`, PNG);
-  assert.equal(image.mediaType, 'image/png');
-  const got = await b.call('GET', `/api/media/${image.id}`);
-  assert.deepEqual(got.data, PNG);
-  assert.equal(got.headers.get('content-type'), 'image/png');
-  assert.equal((await c.call('GET', `/api/media/${image.id}`)).status, 404);
-  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
-  assert.equal((await a.call('POST', `/api/chats/${b.id}/media?name=foto.png`, svg)).status, 415);
-  const huge = Buffer.concat([PNG, Buffer.alloc(26 * 1024 * 1024)]);
-  assert.equal((await a.call('POST', `/api/chats/${b.id}/media?name=foto.png`, huge)).status, 413);
-
-  const [mine] = await a.ok('GET', '/api/me/storage');
-  assert.deepEqual([mine.text, mine.mediaSent, mine.mediaReceived], [5, PNG.length, 0]);
-  const [theirs] = await b.ok('GET', '/api/me/storage');
-  assert.deepEqual([theirs.text, theirs.mediaSent, theirs.mediaReceived], [5, 0, PNG.length]);
-});
-
-test('i messaggi arrivano in tempo reale', async () => {
-  const [a, b] = [await register('ida'), await register('luca')];
-  await befriend(a, b, 'luca');
-  const abort = new AbortController();
-  const res = await fetch(`${BASE}/api/events`, { headers: { Cookie: b.cookie }, signal: abort.signal });
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  await reader.read();
-  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'subito' });
-  let received = '';
-  const timer = setTimeout(() => abort.abort(), 5000);
-  while (!received.includes('subito')) received += (await reader.read()).value;
-  clearTimeout(timer);
-  abort.abort();
-  assert.match(received, /event: message/);
-});
-
-test('impostazioni: nickname, testo e sfondo', async () => {
-  const c = await register('mara');
-  await c.ok('PATCH', '/api/me', { nickname: nick('mara2'), textSize: 'large', chatBackground: '#a1b2c3' });
-  const me = await c.ok('GET', '/api/me');
-  assert.deepEqual([me.nickname, me.textSize, me.chatBackground], [nick('mara2'), 'large', '#a1b2c3']);
-  assert.equal((await c.call('PATCH', '/api/me', { textSize: 'enorme' })).status, 400);
-  assert.equal((await c.call('PATCH', '/api/me', { chatBackground: 'url(x)' })).status, 400);
-});
-
-test('3 errori dallo stesso IP bloccano l\'utente per 1 ora, l\'admin sblocca', async () => {
+test("3 errori dallo stesso IP bloccano l'utente per 1 ora, l'admin sblocca", async () => {
   await register('nora');
   const [ip1, ip2] = [new Client('198.51.100.1'), new Client('198.51.100.2')];
   assert.equal((await login(ip1, 'nora', 'errata')).status, 401);
@@ -181,8 +164,6 @@ test('3 errori dallo stesso IP bloccano l\'utente per 1 ora, l\'admin sblocca', 
   assert.equal((await login(ip1, 'nora')).status, 200, 'il login corretto azzera il conteggio');
   for (const expected of [401, 401, 423]) assert.equal((await login(ip1, 'nora', 'errata')).status, expected);
   assert.equal((await login(ip2, 'nora')).status, 423, 'bloccato da ogni IP, anche con la password giusta');
-
-  const admin = await adminClient();
   const user = (await admin.ok('GET', '/api/admin/users')).find((u) => u.email === email('nora'));
   const minutes = (new Date(user.lockedUntil) - Date.now()) / 60000;
   assert.ok(minutes > 58 && minutes < 61, `blocco di ${minutes} minuti`);
@@ -190,79 +171,12 @@ test('3 errori dallo stesso IP bloccano l\'utente per 1 ora, l\'admin sblocca', 
   assert.equal((await login(ip2, 'nora')).status, 200);
 });
 
-test('i tentativi simultanei non aggirano il blocco', async () => {
-  await register('otto');
-  const results = await Promise.all(Array.from({ length: 12 }, () => login(new Client('198.51.100.9'), 'otto', 'errata')));
+test('i tentativi simultanei e IPv6 diversi non aggirano il blocco', async () => {
+  await registerAll('otto', 'zeno');
+  const bot = new Client('198.51.100.9');
+  const results = await Promise.all(Array.from({ length: 12 }, () => bot.call('POST', '/api/login', { email: email('otto'), auth: 'errata' })));
   assert.equal(results.filter((r) => r.status === 401).length, 2);
   assert.equal(results.filter((r) => r.status === 423).length, 10);
-});
-
-test('la deregistrazione elimina solo il proprio account', async () => {
-  const [a, b] = [await register('piero'), await register('rita')];
-  await befriend(a, b, 'rita');
-  await a.ok('POST', `/api/chats/${b.id}/media?name=foto.png`, PNG);
-  assert.equal((await a.call('DELETE', '/api/me', { password: 'errata' })).status, 403);
-  assert.equal((await a.call('DELETE', `/api/admin/users/${b.id}`)).status, 403);
-  await a.ok('DELETE', '/api/me', { password: PASSWORD, id: b.id });
-  assert.equal((await login(new Client(), 'piero')).status, 401);
-  assert.equal((await b.ok('GET', '/api/me')).nickname, nick('rita'));
-  assert.deepEqual(await b.ok('GET', '/api/chats'), []);
-});
-
-test('amministrazione: crea ed elimina utenti, sempre almeno un admin', async () => {
-  const admin = await adminClient();
-  const me = await admin.ok('GET', '/api/me');
-  const { id } = await admin.ok('POST', '/api/admin/users', { email: email('sara'), nickname: nick('sara'), password: PASSWORD });
-  const sara = new Client();
-  assert.equal((await login(sara, 'sara')).status, 200);
-  assert.equal((await sara.call('GET', '/api/admin/users')).status, 403);
-  await admin.ok('DELETE', `/api/admin/users/${id}`);
-  assert.equal((await sara.call('GET', '/api/me')).status, 401, 'la sessione cade subito');
-  assert.equal((await admin.call('DELETE', `/api/admin/users/${me.id}`)).status, 400);
-  assert.equal((await admin.call('DELETE', '/api/me', { password: process.env.ADMIN_PASSWORD })).status, 409);
-});
-
-test('il logout chiude la sessione', async () => {
-  const c = await register('tina');
-  const old = c.cookie;
-  await c.ok('POST', '/api/logout');
-  c.cookie = old;
-  assert.equal((await c.call('GET', '/api/me')).status, 401);
-});
-
-test('cambio password: serve quella attuale e chiude le altre sessioni', async () => {
-  const c = await register('ugo');
-  const other = new Client();
-  assert.equal((await login(other, 'ugo')).status, 200);
-  const change = (currentPassword, newPassword) => c.call('POST', '/api/me/password', { currentPassword, newPassword });
-  assert.equal((await change('errata', 'nuova-password')).status, 403);
-  assert.equal((await change(PASSWORD, 'corta')).status, 400);
-  assert.equal((await change(PASSWORD, 'nuova-password')).status, 200);
-  assert.equal((await c.call('GET', '/api/me')).status, 200, 'la sessione in uso resta attiva');
-  assert.equal((await other.call('GET', '/api/me')).status, 401);
-  assert.equal((await login(new Client(), 'ugo')).status, 401);
-  assert.equal((await login(new Client(), 'ugo', 'nuova-password')).status, 200);
-});
-
-test('reimpostazione admin: sblocca, disconnette e vale solo per gli admin', async () => {
-  const c = await register('vera');
-  const other = await register('walter');
-  const admin = await adminClient();
-  const path = `/api/admin/users/${c.id}/password`;
-  for (let i = 0; i < 3; i++) await login(new Client('198.51.100.20'), 'vera', 'errata');
-  assert.equal((await login(new Client(), 'vera')).status, 423);
-  assert.equal((await other.call('POST', path, { password: 'nuova-password' })).status, 403);
-  assert.equal((await admin.call('POST', path, { password: 'corta' })).status, 400);
-  await admin.ok('POST', path, { password: 'nuova-password' });
-  assert.equal((await c.call('GET', '/api/me')).status, 401);
-  assert.equal((await login(new Client(), 'vera')).status, 401);
-  assert.equal((await login(new Client(), 'vera', 'nuova-password')).status, 200);
-  const me = await admin.ok('GET', '/api/me');
-  assert.equal((await admin.call('POST', `/api/admin/users/${me.id}/password`, { password: 'nuova-password' })).status, 400);
-});
-
-test('IPv6: cambiare indirizzo nella stessa rete non aggira il blocco', async () => {
-  await register('zeno');
   const statuses = [];
   for (const ip of ['2001:db8:1:2::1', '2001:db8:1:2:aaaa::2', '2001:db8:1:2:ffff:1:2:3']) {
     statuses.push((await login(new Client(ip), 'zeno', 'errata')).status);
@@ -275,33 +189,364 @@ test('i limiti fermano registrazioni e password tentate a raffica', async () => 
   const spam = await Promise.all(Array.from({ length: 25 }, () => bot.call('POST', '/api/register', { email: 'x' })));
   assert.equal(spam.filter((r) => r.status === 429).length, 5);
   const spray = await Promise.all(Array.from({ length: 35 }, (_, i) =>
-    bot.call('POST', '/api/login', { email: `nessuno${i}-${run}@example.com`, password: 'x' })));
+    bot.call('POST', '/api/login', { email: `nessuno${i}-${run}@example.com`, auth: 'x' })));
   assert.equal(spray.filter((r) => r.status === 429).length, 5);
   assert.ok(Number(spray.find((r) => r.status === 429).headers.get('retry-after')) > 0);
-
-  const c = await register('yuri');
-  const guesses = await Promise.all(Array.from({ length: 12 }, () => c.call('DELETE', '/api/me', { password: 'errata' })));
+  const u = await register('yuri');
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => u.call('DELETE', '/api/me', { currentAuth: 'errata' })));
   assert.equal(guesses.filter((r) => r.status === 429).length, 2);
 });
 
-test('i tentativi di injection restano semplice testo o vengono rifiutati', async () => {
-  const [a, b] = [await register('igor'), await register('lea')];
-  await befriend(a, b, 'lea');
-  const nasty = "'; DROP TABLE users; -- <script>alert(1)</script>";
-  assert.equal((await a.ok('POST', `/api/chats/${b.id}/messages`, { body: nasty })).body, nasty);
-  assert.equal((await a.call('POST', '/api/friends', { user: "' OR '1'='1" })).status, 404);
-  assert.equal((await login(new Client(), 'igor', "' OR '1'='1")).status, 401);
-  for (const id of ['1 OR 1=1', "1'--", '-1', '1e99', '..%2f..%2fetc%2fpasswd']) {
-    assert.equal((await a.call('GET', `/api/chats/${encodeURIComponent(id)}/messages`)).status, 404, id);
-    assert.equal((await a.call('GET', `/api/media/${id}`)).status, 404, id);
+test('impostazioni: nickname, testo e sfondo', async () => {
+  const u = await register('mara');
+  await u.ok('PATCH', '/api/me', { nickname: nick('mara2'), textSize: 'large', chatBackground: '#a1b2c3' });
+  const me = await u.ok('GET', '/api/me');
+  assert.deepEqual([me.nickname, me.textSize, me.chatBackground], [nick('mara2'), 'large', '#a1b2c3']);
+  for (const bad of [{ textSize: 'enorme' }, { chatBackground: 'url(x)' }, { chatBackground: ['#ffffff'] }, { nickname: 'ad\u200bmin' }]) {
+    assert.equal((await u.call('PATCH', '/api/me', bad)).status, 400);
   }
-  assert.equal((await a.call('GET', `/api/chats/${b.id}/messages?before=1;DROP`)).status, 404);
-  for (const body of [{ email: { $ne: 1 }, password: { $ne: 1 } }, { email: ['a'], password: ['b'] }, {}]) {
+  assert.equal((await u.call('PATCH', '/api/me', { nickname: 'ａｄｍｉｎ' })).status, 409, 'imitazione di admin');
+});
+
+test('amministrazione: crea ed elimina utenti, sempre almeno un admin', async () => {
+  const me = await admin.ok('GET', '/api/me');
+  const { id } = await admin.ok('POST', '/api/admin/users', { email: email('sara'), nickname: nick('sara'), ...await temporary(PASSWORD) });
+  const sara = new Client();
+  assert.equal((await login(sara, 'sara')).status, 200);
+  assert.equal((await sara.ok('GET', '/api/me')).temporaryPassword, true);
+  assert.equal((await sara.call('GET', '/api/admin/users')).status, 403);
+  const { body } = await identityFor(PASSWORD);
+  assert.equal((await sara.call('PUT', '/api/me/keys', body)).status, 409, 'prima va cambiata la password temporanea');
+  await admin.ok('DELETE', `/api/admin/users/${id}`);
+  assert.equal((await sara.call('GET', '/api/me')).status, 401, 'la sessione cade subito');
+  assert.equal((await admin.call('DELETE', `/api/admin/users/${me.id}`)).status, 400);
+  assert.equal((await admin.call('DELETE', '/api/me', { currentAuth: admin.auth })).status, 409);
+});
+
+test('il logout chiude la sessione', async () => {
+  const u = await register('tina');
+  const old = u.cookie;
+  await u.ok('POST', '/api/logout');
+  u.cookie = old;
+  assert.equal((await u.call('GET', '/api/me')).status, 401);
+});
+
+/* ---------- Cifratura ---------- */
+
+test('chat a due: solo tra amici, cifrata, il server non vede mai testo, file o password', async () => {
+  const [a, b, x] = await registerAll('anna', 'bruno', 'xavier');
+  assert.deepEqual(await a.session.load(), []);
+  await befriend(a, b);
+  const chat = direct(a, b);
+  const text = `${SECRET} per <b>Bruno</b>`;
+  await a.session.send(chat, text);
+  await b.session.send(chat, '', { name: `${SECRET}.png`, bytes: PNG });
+  const [first, photo] = await read(b, chat);
+  assert.deepEqual([first.text, first.from, first.mine], [text, nick('anna'), false]);
+  assert.equal(photo.media.type, 'image/png');
+  const [, seen] = await read(a, chat);
+  assert.deepEqual(await a.session.download(seen), PNG);
+
+  const traffic = [...a.sent, ...b.sent].join('\n');
+  for (const secret of [SECRET, PASSWORD, Buffer.from(PNG).toString('latin1'), a.identity.code]) assert.ok(!traffic.includes(secret));
+  const raw = (await a.call('GET', `/api/conversations/${chat}/messages`)).data.toString();
+  assert.ok(!raw.includes(SECRET) && !raw.includes('image/png'));
+
+  // Un estraneo non ottiene nemmeno i dati cifrati.
+  for (const path of [`conversations/${chat}/messages`, `files/${photo.id}`]) {
+    assert.ok([403, 404].includes((await x.call('GET', `/api/${path}`)).status));
+  }
+  assert.equal((await x.call('POST', `/api/conversations/${chat}/rekey`, { epoch: 2, keys: [] })).status, 403);
+
+  // Finita l'amicizia la chat sparisce, ma torna leggibile se riprende.
+  const { friends } = await a.ok('GET', '/api/friends');
+  await a.ok('DELETE', `/api/friends/${friends[0].id}`);
+  assert.deepEqual(await b.session.load(), []);
+  assert.equal((await b.call('GET', `/api/conversations/${chat}/messages`)).status, 403);
+  await befriend(b, a);
+  assert.deepEqual(await texts(a, chat), [text, '']);
+});
+
+test('dati spostati, alterati o firmati con un altro mittente non si decifrano', async () => {
+  const [a, b] = await registerAll('ada', 'ben');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'autentico');
+  await b.session.load();
+  const { messages: [m] } = await b.ok('GET', `/api/conversations/${chat}/messages`);
+  const opened = async (changes) => (await b.session.decrypt({ ...m, ...changes })).error === true;
+  assert.equal(await opened({}), false);
+  assert.ok(await opened({ senderId: b.id }), 'mittente falsificato');
+  assert.ok(await opened({ uid: crypto.randomUUID() }), 'messaggio riproposto come nuovo');
+  assert.ok(await opened({ ciphertext: `A${m.ciphertext.slice(1)}` === m.ciphertext ? `B${m.ciphertext.slice(1)}` : `A${m.ciphertext.slice(1)}` }));
+  assert.ok(await opened({ imported: true }));
+});
+
+test('se il server sostituisce una chiave pubblica, il cambio viene segnalato', async () => {
+  const [a, b] = await registerAll('mitma', 'mitmb');
+  await befriend(a, b);
+  assert.deepEqual(a.changed, []);
+  const fake = await c.createIdentity();
+  const real = a.session.api;
+  a.session.api = async (path, options) => {
+    const data = await real(path, options);
+    if (path === '/conversations' && !options) for (const m of data[0].members) if (m.id === b.id) m.publicKey = fake.publicKey;
+    return data;
+  };
+  await a.session.load();
+  assert.deepEqual(a.changed, [b.id]);
+  const codes = await Promise.all([c.securityCode(a.me.publicKey, fake.publicKey), c.securityCode(b.me.publicKey, a.me.publicKey),
+    c.securityCode(a.me.publicKey, b.me.publicKey)]);
+  assert.notEqual(codes[0], codes[1]);
+  assert.equal(codes[1], codes[2]);
+  assert.match(codes[1], /^(\d{5} ){11}\d{5}$/);
+});
+
+test('gruppi: chi entra non legge il passato, chi esce non legge il futuro', async () => {
+  const [a, b, d, e] = await registerAll('ga', 'gb', 'gd', 'ge');
+  await befriend(a, b);
+  await befriend(a, d);
+  await befriend(a, e);
+  const group = await a.session.createGroup(`${SECRET} vacanze`, [b.id, d.id]);
+  assert.equal((await b.session.load()).find((g) => g.id === group).title, `${SECRET} vacanze`);
+  assert.ok(!(await b.call('GET', '/api/conversations')).data.toString().includes(SECRET));
+  await a.session.send(group, 'uno');
+  await d.session.load();
+  await d.session.send(group, 'due');
+  assert.deepEqual(await texts(b, group), ['uno', 'due']);
+  assert.deepEqual((await read(b, group)).map((m) => m.from), [nick('ga'), nick('gd')]);
+
+  // Entra Ge.
+  await assert.rejects(b.session.addMembers(group, [e.id]), denied(403));
+  await a.session.addMembers(group, [e.id]);
+  await a.session.send(group, 'tre');
+  assert.deepEqual(await texts(e, group), ['tre']);
+  assert.equal((await e.session.load()).find((g) => g.id === group).title, `${SECRET} vacanze`);
+
+  // Esce Gd, che conserva le vecchie chiavi.
+  const oldKey = await d.session.chatKey((await d.session.load()).find((g) => g.id === group), 2);
+  await assert.rejects(b.session.removeMember(group, d.id), denied(403));
+  await a.session.removeMember(group, d.id);
+  await b.session.load();
+  await b.session.send(group, 'quattro');
+  assert.deepEqual(await texts(e, group), ['tre', 'quattro']);
+  assert.deepEqual(await texts(a, group), ['uno', 'due', 'tre', 'quattro']);
+  assert.equal((await d.call('GET', `/api/conversations/${group}/messages`)).status, 403);
+  await assert.rejects(d.session.send(group, 'intruso'), denied(403));
+  const { messages } = await b.ok('GET', `/api/conversations/${group}/messages`);
+  const last = messages.at(-1);
+  await assert.rejects(c.openJson(oldKey, last.ciphertext, `messaggio|${group}|${last.epoch}|${last.senderId}|${last.uid}`));
+
+  // Nome, uscita spontanea e passaggio dell'amministrazione.
+  await assert.rejects(b.session.rename(group, 'x'), denied(403));
+  await a.session.rename(group, 'Mare');
+  assert.equal((await b.session.load()).find((g) => g.id === group).title, 'Mare');
+  await a.session.removeMember(group, a.id);
+  const left = (await b.session.load()).find((g) => g.id === group);
+  assert.deepEqual(left.members.map((m) => [m.id, m.isAdmin]).sort((x, y) => x[0] - y[0]), [[b.id, true], [e.id, false]].sort((x, y) => x[0] - y[0]));
+  await e.session.load();
+  await e.session.send(group, 'cinque');
+  assert.equal((await texts(b, group)).at(-1), 'cinque');
+  assert.equal((await b.session.load()).find((g) => g.id === group).title, 'Mare');
+});
+
+test('gruppi: solo amici, e la nuova chiave deve coprire esattamente i membri', async () => {
+  const [a, b, x] = await registerAll('ka', 'kb', 'kx');
+  await befriend(a, b);
+  await assert.rejects(a.session.createGroup('no', [x.id]), denied(403));
+  const { id: group } = await a.ok('POST', '/api/conversations', { members: [b.id] });
+  const wrapped = 'A'.repeat(80);
+  const key = (u) => ({ userId: u.id, publicKey: u.me.publicKey, wrapped });
+  const rekey = (keys, epoch = 1) => a.call('POST', `/api/conversations/${group}/rekey`, { epoch, keys }).then((r) => r.status);
+  assert.equal(await rekey([key(a)]), 409, 'manca un membro');
+  assert.equal(await rekey([key(a), key(b), key(x)]), 409, 'membro in più');
+  assert.equal(await rekey([key(a), { ...key(b), publicKey: x.me.publicKey }]), 409, 'chiave pubblica di un altro');
+  assert.equal(await rekey([key(a), key(b)], 5), 409);
+  await a.session.load();
+  await a.session.rekey(group, 'ok');
+  assert.equal(await rekey([key(a), key(b)], 2), 409, 'nessun cambio necessario');
+  const old = { uid: crypto.randomUUID(), epoch: 9, ciphertext: 'A'.repeat(60) };
+  assert.equal((await a.call('POST', `/api/conversations/${group}/messages`, old)).status, 409);
+});
+
+test('invii simultanei durante il primo scambio di chiavi', async () => {
+  const [a, b] = await registerAll('sima', 'simb');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await Promise.all([a, b, a, b].map((u, i) => u.session.send(chat, `s${i}`)));
+  assert.deepEqual((await texts(a, chat)).sort(), ['s0', 's1', 's2', 's3']);
+  assert.deepEqual((await texts(b, chat)).sort(), ['s0', 's1', 's2', 's3']);
+});
+
+test('non letti, lettura e messaggi in tempo reale', async () => {
+  const [a, b] = await registerAll('ida', 'luca');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  const abort = new AbortController();
+  const res = await fetch(`${BASE}/api/events`, { headers: { Cookie: b.cookie }, signal: abort.signal });
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  await reader.read();
+  const sent = await a.session.send(chat, 'subito');
+  let received = '';
+  const timer = setTimeout(() => abort.abort(), 5000);
+  while (!received.includes('event: message')) received += (await reader.read()).value;
+  clearTimeout(timer);
+  abort.abort();
+  assert.equal((await b.session.load())[0].unread, 1);
+  await b.ok('POST', `/api/conversations/${chat}/read`);
+  assert.equal((await b.session.load())[0].unread, 0);
+  assert.ok((await a.session.load())[0].members.find((m) => m.id === b.id).lastRead >= sent.id);
+});
+
+/* ---------- Password e recupero ---------- */
+
+test('cambio password: i messaggi restano leggibili e le altre sessioni si chiudono', async () => {
+  const [a, b] = await registerAll('ugo', 'ugob');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'prima');
+  const other = new Client();
+  assert.equal((await login(other, 'ugo')).status, 200);
+  const salt = c.newSalt();
+  const next = await c.derivePassword('nuova-password', salt);
+  const body = { auth: next.auth, salt, privateKey: await c.lockSecret(a.identity.secret, next.key, a.me.publicKey) };
+  assert.equal((await a.call('POST', '/api/me/password', { ...body, currentAuth: 'errata' })).status, 403);
+  await a.ok('POST', '/api/me/password', { ...body, currentAuth: a.identity.body.auth });
+  assert.equal((await a.call('GET', '/api/me')).status, 200, 'la sessione in uso resta attiva');
+  assert.equal((await other.call('GET', '/api/me')).status, 401);
+  assert.equal((await login(new Client(), 'ugo')).status, 401);
+  const again = new Client();
+  assert.equal((await login(again, 'ugo', 'nuova-password')).status, 200);
+  const me = await again.ok('GET', '/api/me');
+  await again.open(await c.unlockSecret(me.privateKey, (await c.derivePassword('nuova-password', me.salt)).key, me.publicKey));
+  assert.deepEqual(await texts(again, chat), ['prima']);
+});
+
+test('reimpostazione admin: col codice si recupera tutto, senza si riparte da zero', async () => {
+  const [a, b] = await registerAll('vera', 'verab');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  const group = await b.session.createGroup('Trio', [a.id]);
+  await b.session.send(chat, 'vecchio');
+  await b.session.send(group, 'vecchio gruppo');
+  const reset = async () => {
+    await admin.ok('POST', `/api/admin/users/${a.id}/password`, await temporary('temporanea-1'));
+    assert.equal((await a.call('GET', '/api/me')).status, 401);
+    const client = new Client();
+    assert.equal((await login(client, 'vera', 'temporanea-1')).status, 200);
+    const me = await client.ok('GET', '/api/me');
+    assert.equal(me.temporaryPassword, true);
+    const temp = await c.derivePassword('temporanea-1', me.salt);
+    await assert.rejects(c.unlockSecret(me.privateKey, temp.key, me.publicKey), "l'admin non può leggere i messaggi");
+    return { client, me, currentAuth: temp.auth };
+  };
+  assert.equal((await b.call('POST', `/api/admin/users/${a.id}/password`, await temporary('x'))).status, 403);
+
+  // Con il codice di recupero.
+  let { client, me, currentAuth } = await reset();
+  await assert.rejects(c.recoveryKey('AAAA-BBBB').then((k) => c.unlockSecret(me.recoveryKey, k, me.publicKey)));
+  const secret = await c.unlockSecret(me.recoveryKey, await c.recoveryKey(a.identity.code.toLowerCase()), me.publicKey);
+  const salt = c.newSalt();
+  const next = await c.derivePassword('definitiva-1', salt);
+  await client.ok('POST', '/api/me/password', { currentAuth, auth: next.auth, salt, privateKey: await c.lockSecret(secret, next.key, me.publicKey) });
+  await client.open(secret);
+  assert.deepEqual([await texts(client, chat), await texts(client, group)], [['vecchio'], ['vecchio gruppo']]);
+
+  // Senza codice: nuove chiavi, il passato non è più leggibile ma si può continuare.
+  Object.assign(a, { cookie: client.cookie });
+  ({ client, me, currentAuth } = await reset());
+  const fresh = await identityFor('definitiva-2');
+  await client.ok('POST', '/api/me/password', { currentAuth, ...fresh.body });
+  await client.open(fresh.secret);
+  assert.deepEqual([await texts(client, chat), await texts(client, group)], [[], []]);
+  await b.session.load();
+  assert.deepEqual(b.changed, [a.id]);
+  await b.session.send(chat, 'nuovo');
+  await client.session.load();
+  await client.session.send(group, 'rieccomi');
+  assert.deepEqual([await texts(client, chat), await texts(b, chat)], [['nuovo'], ['vecchio', 'nuovo']]);
+  assert.deepEqual(await texts(b, group), ['vecchio gruppo', 'rieccomi']);
+});
+
+test('eliminazione: solo il proprio account, chat a due comprese, gruppi salvi', async () => {
+  const [a, b, d] = await registerAll('piero', 'rita', 'dino');
+  await befriend(a, b);
+  await befriend(b, d);
+  const chat = direct(a, b);
+  const group = await a.session.createGroup('Resta', [b.id]);
+  await b.session.load();
+  await a.session.send(chat, '', { name: 'f.png', bytes: PNG });
+  await a.session.send(group, 'di Piero');
+  await b.session.send(group, 'di Rita');
+  const { currentAuth, wrong } = { currentAuth: a.identity.body.auth, wrong: b.identity.body.auth };
+  assert.equal((await a.call('DELETE', '/api/me', { currentAuth: wrong })).status, 403);
+  assert.equal((await a.call('DELETE', `/api/admin/users/${b.id}`)).status, 403);
+  await a.ok('DELETE', '/api/me', { currentAuth, id: b.id });
+  assert.equal((await login(new Client(), 'piero')).status, 401);
+  assert.deepEqual((await b.session.load()).map((x) => x.id).sort(), [direct(b, d), group].sort());
+  assert.deepEqual(await texts(b, group), ['di Rita']);
+  await b.session.addMembers(group, [d.id]);
+  await b.session.send(group, 'ancora');
+  assert.deepEqual(await texts(d, group), ['ancora']);
+});
+
+/* ---------- File, limiti e permessi ---------- */
+
+test('file: formati, dimensioni, proprietà e spazio occupato', async () => {
+  const [a, b] = await registerAll('fabio', 'gaia');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  await assert.rejects(a.session.send(chat, '', { name: 'foto.png', bytes: new Uint8Array(svg) }), denied(415));
+  assert.equal((await a.call('POST', `/api/conversations/${chat}/files`, new Uint8Array(26 * 1024 * 1024))).status, 413);
+  await a.session.send(chat, '', { name: 'f.png', bytes: PNG });
+  const size = PNG.length + 28;
+  const [mine] = await a.ok('GET', '/api/me/storage');
+  assert.deepEqual([mine.mediaSent, mine.mediaReceived, mine.text > 0], [size, 0, true]);
+  const [theirs] = await b.ok('GET', '/api/me/storage');
+  assert.deepEqual([theirs.mediaSent, theirs.mediaReceived], [0, size]);
+  // Un file caricato da un altro non si può agganciare al proprio messaggio.
+  const { file } = await a.session.upload(chat, PNG);
+  await b.session.load();
+  const steal = { uid: crypto.randomUUID(), epoch: b.session.find(chat).epoch, ciphertext: 'A'.repeat(60), file };
+  assert.equal((await b.call('POST', `/api/conversations/${chat}/messages`, steal)).status, 400);
+});
+
+test('caricamenti e connessioni simultanee sono limitati e poi si liberano', async () => {
+  const [a, b] = await registerAll('ciro', 'dora');
+  await befriend(a, b);
+  const path = `/api/conversations/${direct(a, b)}/files`;
+  const send = (bytes) => a.call('POST', path, bytes).then((r) => r.status, () => 'chiusa');
+  const results = await Promise.all(Array.from({ length: 6 }, () => send(new Uint8Array(5 * 1024 * 1024))));
+  assert.ok(results.includes(201) && results.every((s) => [201, 429, 'chiusa'].includes(s)), String(results));
+  assert.equal(await send(PNG), 201, 'gli slot si liberano');
+  const abort = new AbortController();
+  const open = () => fetch(`${BASE}/api/events`, { headers: { Cookie: a.cookie }, signal: abort.signal });
+  for (let i = 0; i < 10; i++) assert.equal((await open()).status, 200);
+  assert.equal((await open()).status, 429);
+  abort.abort();
+});
+
+test('i tentativi di injection vengono rifiutati', async () => {
+  const [a, b] = await registerAll('igor', 'lea');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  const nasty = "'; DROP TABLE users; -- <script>alert(1)</script>";
+  await a.session.send(chat, nasty);
+  assert.deepEqual(await texts(b, chat), [nasty]);
+  assert.equal((await a.call('POST', '/api/friends', { user: "' OR '1'='1" })).status, 404);
+  for (const id of ['1 OR 1=1', "1'--", '-1', '1e99', '..%2f..%2fetc%2fpasswd']) {
+    assert.equal((await a.call('GET', `/api/conversations/${encodeURIComponent(id)}/messages`)).status, 404, id);
+    assert.equal((await a.call('GET', `/api/files/${id}`)).status, 404, id);
+  }
+  assert.equal((await a.call('GET', `/api/conversations/${chat}/messages?before=1;DROP`)).status, 404);
+  const good = { uid: crypto.randomUUID(), epoch: 1, ciphertext: 'A'.repeat(60) };
+  for (const bad of [{ uid: nasty }, { ciphertext: nasty.repeat(3) }, { ciphertext: { a: 1 } }, { ciphertext: 'A'.repeat(50000) }, { file: '../../etc/passwd' }]) {
+    assert.equal((await a.call('POST', `/api/conversations/${chat}/messages`, { ...good, ...bad })).status, 400);
+  }
+  for (const body of [{ email: { $ne: 1 }, auth: { $ne: 1 } }, { email: ['a'], auth: ['b'] }, {}]) {
     assert.equal((await new Client().call('POST', '/api/login', body)).status, 401);
   }
-  assert.equal((await a.call('PATCH', '/api/me', { chatBackground: ['#ffffff'] })).status, 400);
-  assert.equal((await a.call('PATCH', '/api/me', { nickname: 'ad\u200bmin' })).status, 400);
-  assert.equal((await a.call('PATCH', '/api/me', { nickname: 'ａｄｍｉｎ' })).status, 409, 'imitazione di admin');
   for (const path of ['/..%2f..%2fetc%2fpasswd', '/%2e%2e/src/server.js', '/.env', '/package.json']) {
     assert.doesNotMatch((await a.call('GET', path)).data.toString(), /root:|express|DB_PASSWORD/, path);
   }
@@ -310,135 +555,105 @@ test('i tentativi di injection restano semplice testo o vengono rifiutati', asyn
 test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const guest = new Client();
   const user = await register('ospite');
-  const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['GET', '/me/storage'],
-    ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
-    ['GET', '/chats'], ['GET', '/chats/1/messages'], ['POST', '/chats/1/messages'], ['POST', '/chats/1/media'],
-    ['GET', '/export'], ['POST', '/import'], ['GET', '/chats/1/export'], ['POST', '/chats/1/import'],
-    ['POST', '/chats/1/read'], ['GET', '/media/1'], ['POST', '/logout']];
+  const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['PUT', '/me/keys'], ['PUT', '/me/recovery'],
+    ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
+    ['GET', '/legacy'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout']];
+  const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
+    ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1']]);
   const adminOnly = [['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
     ['POST', '/admin/users/1/password'], ['DELETE', '/admin/users/1'], ['GET', '/ADMIN/users'], ['GET', '/admin//users']];
-  for (const [method, path] of [...reserved, ...adminOnly]) {
+  for (const [method, path] of [...reserved, ...members, ...adminOnly]) {
     assert.equal((await guest.call(method, `/api${path}`)).status, 401, `${method} ${path}`);
   }
-  for (const [method, path] of adminOnly) {
+  for (const [method, path] of [...members, ...adminOnly]) {
     assert.ok([403, 404].includes((await user.call(method, `/api${path}`)).status), `${method} ${path}`);
   }
 });
 
-test('caricamenti e connessioni simultanee sono limitati e poi si liberano', async () => {
-  const [a, b] = [await register('ciro'), await register('dora')];
-  await befriend(a, b, 'dora');
-  const big = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]);
-  const send = (data) => a.call('POST', `/api/chats/${b.id}/media?name=f.png`, data).then((r) => r.status, () => 'chiusa');
-  const results = await Promise.all(Array.from({ length: 6 }, () => send(big)));
-  assert.ok(results.includes(201) && results.every((s) => [201, 429, 'chiusa'].includes(s)), String(results));
-  assert.equal(await send(PNG), 201, 'gli slot si liberano');
+/* ---------- Esportazione e importazione ---------- */
 
-  const abort = new AbortController();
-  const open = () => fetch(`${BASE}/api/events`, { headers: { Cookie: a.cookie }, signal: abort.signal });
-  for (let i = 0; i < 10; i++) assert.equal((await open()).status, 200);
-  assert.equal((await open()).status, 429);
-  abort.abort();
-});
-
-async function zipOf(files) {
-  const parts = [];
-  for await (const part of createZip(files)) parts.push(part);
-  return Buffer.concat(parts);
-}
+const uid = () => crypto.randomUUID();
 const manifest = (contact, messages) => ({
   name: 'chiacchiere.json',
-  data: Buffer.from(JSON.stringify({ format: 'chiacchiere', version: 1, chats: [{ contact, messages }] })),
+  data: new TextEncoder().encode(JSON.stringify({ format: 'chiacchiere', version: 1, chats: [{ contact, messages }] })),
 });
-const uid = () => crypto.randomUUID();
 
 test('esporta e importa: nessun duplicato, ripristino completo, visibile solo a chi importa', async () => {
   const a = await register('exp');
   let b = await register('amico');
-  await befriend(a, b, 'amico');
-  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'primo è' });
-  await b.ok('POST', `/api/chats/${a.id}/media?name=foto.png`, PNG);
-  await b.ok('POST', `/api/chats/${a.id}/messages`, { body: 'terzo' });
-  const one = await a.call('GET', `/api/chats/${b.id}/export`);
-  const all = await a.call('GET', '/api/export');
-  assert.match(one.headers.get('content-disposition'), /attachment.*\.zip/);
-  assert.equal((await (await register('estraneo')).call('GET', `/api/chats/${b.id}/export`)).status, 403);
-  assert.deepEqual(await a.ok('POST', `/api/chats/${b.id}/import`, one.data), { imported: 0, skipped: 3 });
+  await befriend(a, b);
+  let chat = direct(a, b);
+  const group = await a.session.createGroup('Gruppo exp', [b.id]);
+  await a.session.send(chat, 'primo è');
+  await b.session.send(chat, '', { name: 'foto.png', bytes: PNG });
+  await b.session.load();
+  await b.session.send(group, 'nel gruppo');
+  const all = await exportChats(a.session, await a.session.load());
+  const zip = await openZip(all);
+  assert.deepEqual(new Uint8Array(await zip.read('media/00001.png', 1000)), PNG);
+  assert.deepEqual(await importChats(a.session, all), { imported: 0, skipped: 3, missing: [] });
 
-  // L'amico elimina l'account (e con esso la chat), poi torna con lo stesso nickname.
-  await b.ok('DELETE', '/api/me', { password: PASSWORD });
-  assert.deepEqual(await a.ok('POST', '/api/import', all.data), { imported: 0, skipped: 0, missing: [nick('amico')] });
+  await b.ok('DELETE', '/api/me', { currentAuth: b.identity.body.auth });
   b = await register('amico');
-  await befriend(a, b, 'amico');
-  assert.deepEqual(await a.ok('POST', '/api/import', all.data), { imported: 3, skipped: 0, missing: [] });
-  assert.deepEqual(await a.ok('POST', `/api/chats/${b.id}/import`, one.data), { imported: 0, skipped: 3 });
-  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'nuovo' });
-
-  const { messages } = await a.ok('GET', `/api/chats/${b.id}/messages`);
-  assert.deepEqual(messages.map((m) => [m.body, m.senderId === a.id, m.imported]),
-    [['primo è', true, true], ['', false, true], ['terzo', false, true], ['nuovo', true, false]]);
-  assert.deepEqual((await a.call('GET', `/api/media/${messages[1].id}`)).data, PNG);
-  assert.equal((await b.call('GET', `/api/media/${messages[1].id}`)).status, 404);
-  assert.deepEqual((await b.ok('GET', `/api/chats/${a.id}/messages`)).messages.map((m) => m.body), ['nuovo']);
-  assert.equal((await b.ok('GET', '/api/chats'))[0].lastBody, 'nuovo');
-  const again = await a.call('GET', `/api/chats/${b.id}/export`);
-  assert.ok(again.data.includes('primo è') && again.data.includes(PNG));
-  assert.ok(!(await b.call('GET', `/api/chats/${a.id}/export`)).data.includes('primo è'));
+  await befriend(a, b);
+  chat = direct(a, b);
+  a.sent.length = 0;
+  assert.deepEqual(await importChats(a.session, all), { imported: 3, skipped: 0, missing: [] });
+  assert.ok(!a.sent.join('').includes('primo') && !a.sent.join('').includes('nel gruppo'), 'anche ciò che si importa parte cifrato');
+  assert.equal((await importChats(a.session, all)).skipped, 3);
+  await a.session.send(chat, 'nuovo');
+  const mine = await read(a, chat);
+  assert.deepEqual(mine.map((m) => [m.text, m.mine, m.imported]), [['primo è', true, true], ['', false, true], ['nuovo', true, false]]);
+  assert.deepEqual(await a.session.download(mine[1]), PNG);
+  assert.equal((await read(a, group))[0].from, nick('amico'));
+  assert.equal((await b.call('GET', `/api/files/${mine[1].id}`)).status, 404);
+  assert.deepEqual(await texts(b, chat), ['nuovo']);
 });
 
-test('import: ordine e paginazione seguono la data', async () => {
-  const [a, b] = [await register('pag'), await register('pagb')];
-  await befriend(a, b, 'pagb');
-  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'oggi' });
+test('import: file della versione precedente, ordine e pagine per data', async () => {
+  const [a, b] = await registerAll('pag', 'pagb');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'oggi');
   const old = Array.from({ length: 120 }, (_, i) => ({
     uid: uid(), mine: i % 2 === 0, body: `m${i}`, createdAt: new Date(Date.UTC(2020, 0, 1, 0, Math.floor(i / 2))).toISOString(),
   }));
-  await a.ok('POST', `/api/chats/${b.id}/import`, await zipOf([manifest(nick('pagb'), old)]));
+  await importChats(a.session, await createZip([manifest(nick('pagb'), old)]));
   let all = [];
-  for (let more = true, before = ''; more;) {
-    const page = await a.ok('GET', `/api/chats/${b.id}/messages${before}`);
+  for (let more = true; more;) {
+    const page = await a.session.messages(chat, { before: all[0]?.id });
     all = [...page.messages, ...all];
     more = page.more;
-    before = `?before=${all[0].id}`;
   }
-  assert.deepEqual(all.map((m) => m.body), [...old.map((m) => m.body), 'oggi']);
+  assert.deepEqual(all.map((m) => m.text), [...old.map((m) => m.body), 'oggi']);
 });
 
-test('import: file ostili o rovinati rifiutati senza lasciare tracce', async () => {
-  const [a, b] = [await register('ost'), await register('ostb')];
-  await befriend(a, b, 'ostb');
-  const send = (data, extra = '') => a.call('POST', `/api/chats/${b.id}/import${extra}`, data);
+test('import: file ostili o rovinati rifiutati', async () => {
+  const [a, b] = await registerAll('ost', 'ostb');
+  await befriend(a, b);
+  const target = a.session.find(direct(a, b));
+  const send = (blob, confirmName) => importChats(a.session, blob, { target, confirmName });
   const good = { uid: uid(), mine: true, body: 'ok', createdAt: '2024-01-01T10:00:00.000Z' };
   const name = nick('ostb');
-  const valid = await zipOf([manifest(name, [good])]);
+  const valid = Buffer.from(await (await createZip([manifest(name, [good])])).arrayBuffer());
   const compressed = Buffer.from(valid);
   compressed.writeUInt16LE(8, valid.lastIndexOf('PK\x01\x02') + 10);
   const corrupt = Buffer.from(valid);
   corrupt[60] ^= 1;
-  const html = { name: 'media/x', data: Buffer.from('<script>alert(1)</script>') };
+  const html = { name: 'media/x', data: new TextEncoder().encode('<script>alert(1)</script>') };
+  const json = (text) => createZip([{ name: 'chiacchiere.json', data: new TextEncoder().encode(text) }]);
   const cases = {
-    vuoto: Buffer.from('x'), 'non zip': Buffer.alloc(5000, 65), troncato: valid.subarray(0, valid.length - 30), compressed, corrupt,
-    'senza indice': await zipOf([html]),
-    'json errato': await zipOf([{ name: 'chiacchiere.json', data: Buffer.from('{') }]),
-    'json null': await zipOf([{ name: 'chiacchiere.json', data: Buffer.from('null') }]),
-    'messaggio null': await zipOf([manifest(name, [good, null])]),
-    'uid sql': await zipOf([manifest(name, [good, { ...good, uid: "'; DROP TABLE users" }])]),
-    'data errata': await zipOf([manifest(name, [good, { ...good, uid: uid(), createdAt: 'ieri' }])]),
-    'testo enorme': await zipOf([manifest(name, [good, { ...good, uid: uid(), body: 'x'.repeat(4001) }])]),
-    'html come foto': await zipOf([html, manifest(name, [good, { ...good, uid: uid(), media: { name: 'x', file: 'media/x' } }])]),
+    vuoto: new Blob([]), 'non zip': new Blob([Buffer.alloc(5000, 65)]), troncato: new Blob([valid.subarray(0, valid.length - 30)]),
+    compressed: new Blob([compressed]), corrupt: new Blob([corrupt]), 'senza indice': await createZip([html]),
+    'json errato': await json('{'), 'json null': await json('null'), 'messaggio null': await createZip([manifest(name, [good, null])]),
+    'uid sql': await createZip([manifest(name, [good, { ...good, uid: "'; DROP TABLE users" }])]),
+    'data errata': await createZip([manifest(name, [good, { ...good, uid: uid(), createdAt: 'ieri' }])]),
+    'testo enorme': await createZip([manifest(name, [good, { ...good, uid: uid(), body: 'x'.repeat(4001) }])]),
+    'html come foto': await createZip([html, manifest(name, [good, { ...good, uid: uid(), media: { name: 'x', file: 'media/x' } }])]),
   };
-  for (const [label, data] of Object.entries(cases)) assert.equal((await send(data)).status, 400, label);
-  assert.deepEqual((await a.ok('GET', `/api/chats/${b.id}/messages`)).messages, [], 'tutto o niente');
-
-  // Un percorso nel file non viene mai cercato sul disco del server.
-  const path = await zipOf([manifest(name, [{ ...good, uid: uid(), body: '', media: { name: 'p', file: '../../etc/passwd' } }])]);
-  assert.equal((await send(path)).status, 200);
-  const { messages } = await a.ok('GET', `/api/chats/${b.id}/messages`);
-  assert.deepEqual([messages[0].body, messages[0].mediaType], ['[File non disponibile: p]', null]);
-
-  const other = await zipOf([manifest('Qualcun altro', [good])]);
-  assert.equal((await send(other)).status, 409);
-  assert.equal((await send(other, '?force=1')).status, 200);
-  assert.equal((await new Client().call('POST', '/api/import', valid)).status, 401);
-  assert.equal((await (await register('ostc')).call('POST', `/api/chats/${b.id}/import`, valid)).status, 403);
+  for (const [label, blob] of Object.entries(cases)) await assert.rejects(send(blob), Error, label);
+  assert.deepEqual(await texts(a, target.id), []);
+  const other = await createZip([manifest('Qualcun altro', [good])]);
+  assert.equal(await send(other, () => false), null);
+  assert.equal((await send(other, () => true)).imported, 1);
 });

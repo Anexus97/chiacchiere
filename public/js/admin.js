@@ -1,7 +1,13 @@
 import { $, el, api, start, setStatus } from './common.js';
+import { derivePassword, newSalt } from './crypto.js';
 
 const { me } = await start();
 if (!me.isAdmin) location.replace('/');
+// Anche le password temporanee vengono trasformate nel browser prima dell'invio.
+async function credentials(password) {
+  const salt = newSalt();
+  return { salt, auth: (await derivePassword(password, salt)).auth };
+}
 const date = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium' });
 const time = new Intl.DateTimeFormat('it-IT', { timeStyle: 'short' });
 
@@ -44,7 +50,7 @@ $('reset-cancel').onclick = () => $('reset').close();
 $('reset-form').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await api(`/admin/users/${resetUser.id}/password`, { method: 'POST', body: { password: e.target.password.value } });
+    await api(`/admin/users/${resetUser.id}/password`, { method: 'POST', body: await credentials(e.target.password.value) });
     $('reset').close();
     $('reset-form').reset();
     setStatus(`Password di ${resetUser.nickname} reimpostata.`);
@@ -58,7 +64,7 @@ $('create').onsubmit = (e) => {
   run(async () => {
     await api('/admin/users', { method: 'POST', body: {
       email: form.email.value, nickname: form.nickname.value,
-      password: form.password.value, isAdmin: form.isAdmin.checked,
+      isAdmin: form.isAdmin.checked, ...await credentials(form.password.value),
     } });
     form.reset();
   }, 'Utente creato.');

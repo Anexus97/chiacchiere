@@ -14,19 +14,19 @@
   <h1>Amministrazione</h1>
   <p id="status" role="status"></p>
   <section class="card"><h2>Utenti registrati</h2><div class="scroll"><table id="users"></table></div></section>
-  <form id="create" class="card">
+  <form method="dialog" id="create" class="card">
     <h2>Crea utente</h2>
     <label>Email <input name="email" type="email" required maxlength="254" autocomplete="off"></label>
     <label>Nickname <input name="nickname" required minlength="2" maxlength="30" autocomplete="off"></label>
-    <label>Password <input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>
+    <label>Password temporanea (almeno 10 caratteri) <input name="password" type="password" required minlength="10" maxlength="200" autocomplete="new-password"></label>
     <label class="inline"><input type="checkbox" name="isAdmin"> Amministratore</label>
     <button class="primary">Crea utente</button>
   </form>
   <dialog id="reset" aria-labelledby="reset-title">
-    <form id="reset-form">
+    <form method="dialog" id="reset-form">
       <h2 id="reset-title"></h2>
-      <p class="muted">L'utente verrà sbloccato e disconnesso da tutti i dispositivi. Comunicagli la nuova password e chiedigli di cambiarla dalle Impostazioni.</p>
-      <label>Nuova password (almeno 8 caratteri) <input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>
+      <p class="muted">L'utente verrà sbloccato e disconnesso da tutti i dispositivi. Al primo accesso dovrà scegliere una nuova password e inserire il suo codice di recupero: senza codice perderà i messaggi precedenti.</p>
+      <label>Password temporanea (almeno 10 caratteri) <input name="password" type="password" required minlength="10" maxlength="200" autocomplete="new-password"></label>
       <p id="reset-error" class="error" role="alert"></p>
       <div class="actions"><button class="primary">Reimposta</button><button type="button" id="reset-cancel">Annulla</button></div>
     </form>

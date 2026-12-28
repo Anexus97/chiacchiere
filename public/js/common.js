@@ -1,3 +1,6 @@
+import { available } from './crypto.js';
+import { loadIdentity, forgetIdentity } from './keystore.js';
+
 export const $ = (id) => document.getElementById(id);
 
 // Crea elementi usando solo testo: il contenuto degli utenti non diventa mai HTML.
@@ -7,13 +10,14 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-export async function api(path, { method = 'GET', body, raw } = {}) {
+export async function api(path, { method = 'GET', body, raw, bytes } = {}) {
   const headers = { 'X-Requested-With': 'chiacchiere' };
   if (raw) headers['Content-Type'] = 'application/octet-stream';
   else if (body) headers['Content-Type'] = 'application/json';
   let res;
   try {
     res = await fetch(`/api${path}`, { method, headers, body: raw || (body && JSON.stringify(body)) });
+    if (res.ok && bytes) return new Uint8Array(await res.arrayBuffer());
   } catch {
     throw new Error('Connessione assente, riprova.');
   }
@@ -27,11 +31,10 @@ export async function api(path, { method = 'GET', body, raw } = {}) {
   return data;
 }
 
-export function importSummary({ imported, skipped, missing = [] }) {
-  const parts = [`Messaggi importati: ${imported}.`];
-  if (skipped) parts.push(`Già presenti: ${skipped}.`);
-  if (missing.length) parts.push(`Chat non importate perché non siete amici: ${missing.join(', ')}.`);
-  return parts.join(' ');
+export function saveFile(blob, name) {
+  const url = URL.createObjectURL(blob);
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 export function applyBackground(node, background) {
@@ -52,8 +55,29 @@ export function setStatus(message, isError = false, target = 'status') {
   $(target).className = isError ? 'error' : 'success';
 }
 
+// Il browser concede la crittografia solo alle pagine sicure.
+export function requireEncryption() {
+  if (available) return true;
+  document.body.replaceChildren(el('main', { className: 'auth' }, el('div', { className: 'card' },
+    el('h1', {}, 'Serve una connessione sicura'),
+    el('p', {}, 'I messaggi sono cifrati nel tuo browser, che lo permette solo in HTTPS. Apri l\'app con un indirizzo che inizia per https://.'))));
+  return false;
+}
+async function logout(me) {
+  await api('/logout', { method: 'POST' }).catch(() => {});
+  if (me) await forgetIdentity(me.id).catch(() => {});
+  location.replace('/login');
+}
+
 export async function start() {
+  if (!requireEncryption()) await new Promise(() => {});
   const me = await api('/me');
+  const identity = await loadIdentity(me.id);
+  // Senza la chiave privata su questo dispositivo serve di nuovo la password.
+  if (!identity || identity.publicKey !== me.publicKey || me.temporaryPassword) {
+    await logout(me);
+    await new Promise(() => {});
+  }
   document.documentElement.dataset.textSize = me.textSize;
   const here = location.pathname.replace(/\.html$/, '').replace('/index', '/');
   const link = (href, label) => {
@@ -64,13 +88,10 @@ export async function start() {
   const badge = el('span', { className: 'badge', hidden: true });
   const friends = link('/friends', 'Amici');
   friends.append(badge);
-  const logout = el('button', { className: 'quiet', onclick: async () => {
-    await api('/logout', { method: 'POST' }).catch(() => {});
-    location.replace('/login');
-  } }, 'Esci');
+  const exit = el('button', { className: 'quiet', onclick: () => logout(me) }, 'Esci');
   $('nav').replaceWith(el('nav', { className: 'nav' },
     link('/', 'Chat'), friends, link('/settings', 'Impostazioni'),
-    me.isAdmin ? link('/admin', 'Admin') : null, logout));
+    me.isAdmin ? link('/admin', 'Admin') : null, exit));
 
   const events = new EventSource('/api/events');
   const refreshBadge = async () => {
@@ -87,5 +108,5 @@ export async function start() {
   });
   addEventListener('pagehide', () => events.close());
   addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
-  return { me, events };
+  return { me, events, privateKey: identity.privateKey };
 }
