@@ -3,6 +3,7 @@ import express from 'express';
 import { query, transaction } from './db.js';
 import { MEDIA_DIR, saveMedia, deleteMedia } from './media.js';
 import { fail, text, id, base64, uuid, limitByUser, notify } from './http.js';
+import { pushSoon } from './push.js';
 
 export const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 25);
 export const MAX_STORAGE_MB = Number(process.env.MAX_STORAGE_MB || 1000);
@@ -156,6 +157,17 @@ router.get('/conversations', async (req, res) => {
   for (const { conversation_id: chat, ...key } of keys) byChat.get(chat).keys.push(key);
   res.json(chats);
 });
+
+// Riassunto per le notifiche push: quanti messaggi da leggere e in quali chat.
+async function unread(userId) {
+  const rows = await query(
+    `SELECT c.id, count(*)::int AS n FROM conversation_members me
+     JOIN conversations c ON c.id = me.conversation_id JOIN messages m ON ${VISIBLE}
+     WHERE me.user_id = $1 AND ${ACCESS} AND m.owner_id IS NULL AND m.id > me.last_read_id AND m.sender_id <> $1
+     GROUP BY c.id`, [userId]);
+  return { count: rows.reduce((sum, r) => sum + r.n, 0), chats: rows.map((r) => r.id) };
+}
+router.get('/push/unread', async (req, res) => res.json(await unread(req.user.id)));
 
 /* ---------- Gruppi ---------- */
 
@@ -333,7 +345,9 @@ router.post('/conversations/:id/messages', limitMessages, async (req, res) => {
     if (!row) fail(400, 'Messaggio già inviato.');
     return row;
   });
-  notify(await memberIds(query, req.chat.id), 'message', message);
+  const members = await memberIds(query, req.chat.id);
+  notify(members, 'message', message);
+  pushSoon(members.filter((userId) => userId !== req.user.id), async (userId) => (await unread(userId)).count > 0);
   res.status(201).json(message);
 });
 

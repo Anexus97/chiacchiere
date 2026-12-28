@@ -1,5 +1,6 @@
 import { $, el, api, start, applyBackground, setStatus, formatBytes, saveFile } from './common.js';
 import './pwa.js';
+import { syncPush } from './push.js';
 import { securityCode } from './crypto.js';
 import { pinsFor, loadWarnings, saveWarnings } from './keystore.js';
 import { ChatSession } from './session.js';
@@ -7,6 +8,7 @@ import { detectType, downloadName, mediaLabel } from './media.js';
 import { exportChats, importChats, importSummary } from './archive.js';
 
 const { me, events, privateKey } = await start();
+syncPush().catch(() => {});
 applyBackground($('messages'), me.chatBackground);
 
 const time = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });

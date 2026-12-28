@@ -62,6 +62,15 @@ export const migrate = () => transaction((q) => q(`
   );
   CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 
+  -- Notifiche push: chiavi con cui il server si identifica e un'iscrizione per sessione.
+  ALTER TABLE server_settings ADD COLUMN IF NOT EXISTS push_public_key text;
+  ALTER TABLE server_settings ADD COLUMN IF NOT EXISTS push_private_key text;
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    session text PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,
+    endpoint text NOT NULL UNIQUE,
+    contact text NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS login_failures (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,

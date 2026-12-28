@@ -11,6 +11,7 @@ import {
 import {
   router as conversations, MAX_UPLOAD_MB, MAX_STORAGE_MB, ensureDirect, removeUserData, resetUserKeys, contactsOf, deleteStaleUploads,
 } from './conversations.js';
+import { router as push, setupPush } from './push.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_FAILURES = 3;
@@ -377,6 +378,7 @@ api.delete('/friends/:id', async (req, res) => {
 });
 
 api.use(conversations);
+api.use(push);
 
 /* ---------- Amministrazione ---------- */
 
@@ -513,6 +515,7 @@ app.use((err, req, res, next) => {
 await fs.mkdir(MEDIA_DIR, { recursive: true });
 await fs.rm(path.join(MEDIA_DIR, '.tmp'), { recursive: true, force: true }); // cartella usata da una versione precedente
 await migrate();
+await setupPush();
 const [{ value: serverSecret }] = await query('SELECT value FROM server_secret');
 const [{ n: admins }] = await query('SELECT count(*)::int AS n FROM users WHERE is_admin');
 if (!admins) {

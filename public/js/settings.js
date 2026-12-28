@@ -2,6 +2,7 @@ import { $, el, api, start, setStatus, applyBackground, formatBytes, saveFile } 
 import { derivePassword, newRecoveryCode, recoveryKey, lockSecret } from './crypto.js';
 import { unlock, setupPasswordForm } from './password.js';
 import { setupInstall } from './pwa.js';
+import { setupPush } from './push.js';
 import { pinsFor, forgetEverything } from './keystore.js';
 import { ChatSession } from './session.js';
 import { exportChats, importChats, importSummary } from './archive.js';
@@ -12,6 +13,7 @@ await session.load();
 events.addEventListener('conversations', () => session.load().catch(() => {}));
 
 setupInstall();
+setupPush().catch((err) => setStatus(err.message, true, 'push-status'));
 $('admin-link').hidden = !me.isAdmin;
 const form = $('profile');
 const names = { default: 'Predefinito', sand: 'Sabbia', sage: 'Salvia', sky: 'Cielo', rose: 'Rosa', lilac: 'Lilla', night: 'Notte' };

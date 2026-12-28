@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import * as c from '../public/js/crypto.js';
 import { ChatSession } from '../public/js/session.js';
 import { exportChats, importChats } from '../public/js/archive.js';
+import { validEndpoint, newPushKeys, pushRequest } from '../src/webpush.js';
 import { createZip, openZip } from '../public/js/zip.js';
 
 const BASE = process.env.BASE_URL || 'http://localhost:8080';
@@ -454,6 +455,53 @@ test('non letti, lettura e messaggi in tempo reale', async () => {
   assert.ok((await a.session.load())[0].members.find((m) => m.id === b.id).lastRead >= sent.id);
 });
 
+test('notifiche push: firma valida, nessun contenuto e solo verso i servizi noti', () => {
+  const keys = newPushKeys();
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
+  const request = pushRequest(endpoint, 'https://chat.example.com', keys);
+  assert.equal(request.body, undefined);
+  const [, jwt, k] = /^vapid t=(.+), k=(.+)$/.exec(request.headers.Authorization);
+  assert.equal(k, keys.publicKey);
+  const point = Buffer.from(k, 'base64url');
+  assert.deepEqual([point.length, point[0]], [65, 4]);
+  const key = crypto.createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256',
+    x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') } });
+  const [head, claims, signature] = jwt.split('.');
+  assert.ok(crypto.verify('sha256', Buffer.from(`${head}.${claims}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')));
+  const { aud, exp, sub } = JSON.parse(Buffer.from(claims, 'base64url'));
+  assert.deepEqual([aud, sub], ['https://fcm.googleapis.com', 'https://chat.example.com']);
+  assert.ok(exp > Date.now() / 1000 && exp < Date.now() / 1000 + 86400);
+  for (const good of [endpoint, 'https://web.push.apple.com/x', 'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://db5p.notify.windows.com/w/?token=x']) {
+    assert.ok(validEndpoint(good), good);
+  }
+  for (const bad of ['http://fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://localhost/x', 'https://db:5432/', 'https://169.254.169.254/',
+    'https://fcm.googleapis.com.evil.com/x', 'https://evilpush.apple.com/x', 'https://a@fcm.googleapis.com/x', 'x', null, ['https://fcm.googleapis.com/x']]) {
+    assert.ok(!validEndpoint(bad), String(bad));
+  }
+});
+
+test('notifiche push: iscrizione e riassunto dei messaggi non letti', async () => {
+  const [a, b, d] = await registerAll('push1', 'push2', 'push3');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  assert.equal((await b.ok('GET', '/api/push')).publicKey.length, 87);
+  const put = (endpoint, contact = 'https://chat.example.com') => b.call('PUT', '/api/push', { endpoint, contact });
+  assert.equal((await put('https://169.254.169.254/x')).status, 400);
+  assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`, 'non valido')).status, 400);
+  // Iscrizione tolta prima di scrivere: il test non deve contattare servizi esterni.
+  assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200);
+  assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200, 'ripetibile');
+  await b.ok('DELETE', '/api/push');
+  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 0, chats: [] });
+  await a.session.send(chat, 'uno');
+  await a.session.send(chat, 'due');
+  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 2, chats: [chat] });
+  assert.equal((await a.ok('GET', '/api/push/unread')).count, 0, 'i propri messaggi non contano');
+  assert.equal((await d.ok('GET', '/api/push/unread')).count, 0, 'gli altri non vedono nulla');
+  await b.ok('POST', `/api/conversations/${chat}/read`);
+  assert.equal((await b.ok('GET', '/api/push/unread')).count, 0);
+});
+
 /* ---------- Password e recupero ---------- */
 
 test('cambio password: i messaggi restano leggibili e le altre sessioni si chiudono', async () => {
@@ -625,7 +673,8 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const user = await register('ospite');
   const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['PUT', '/me/keys'], ['PUT', '/me/recovery'],
     ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
-    ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout']];
+    ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout'],
+    ['GET', '/push'], ['PUT', '/push'], ['DELETE', '/push'], ['GET', '/push/unread']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
     ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1'], ['DELETE', '/conversations/1?scope=all']]);
   const adminOnly = [['GET', '/admin/overview'], ['PATCH', '/admin/settings'], ['PATCH', '/admin/users/1'], ['POST', '/admin/users/1/logout'], ['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],

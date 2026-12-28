@@ -23,3 +23,29 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(request).catch(() => caches.match(pathname)));
   }
 });
+
+/* ---------- Notifiche push ---------- */
+
+// L'avviso arriva vuoto: quanti messaggi ci sono lo si chiede al server. Testo e mittente non compaiono mai.
+self.addEventListener('push', (e) => {
+  e.waitUntil((async () => {
+    const { count = 0, chats = [] } = await fetch('/api/push/unread', { signal: AbortSignal.timeout(8000) })
+      .then((res) => (res.ok ? res.json() : {})).catch(() => ({}));
+    // Il browser pretende che a ogni avviso corrisponda una notifica, anche se nel frattempo si è letto tutto.
+    await self.registration.showNotification('Chiacchiere', {
+      body: count > 1 ? `${count} messaggi non letti` : 'Nuovo messaggio',
+      icon: '/icons/icon-192.png', lang: 'it', tag: 'messaggi', renotify: true,
+      data: { url: chats.length === 1 ? `/#${chats[0]}` : '/' },
+    });
+  })());
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const { url } = e.notification.data;
+    const [open] = await self.clients.matchAll({ type: 'window' });
+    if (!open) return self.clients.openWindow(url);
+    await open.focus().catch(() => {});
+    return open.navigate(url);
+  })().catch(() => self.clients.openWindow(e.notification.data.url)));
+});

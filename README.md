@@ -14,7 +14,7 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 - Blocco dell'utente per 1 ora dopo 3 login falliti dallo stesso IP
 - Eliminazione del proprio account
 - Cambio della propria password
-- App installabile su telefono e computer (PWA)
+- App installabile su telefono e computer (PWA), con notifiche push
 - Pannello di amministrazione separato dalle chat, per gestire utenti, ruoli e registrazioni
 
 ## Avvio rapido
@@ -131,7 +131,18 @@ Serve l'indirizzo HTTPS. Chiacchiere si apre poi a tutto schermo, con la sua ico
 - **Android, Chrome ed Edge:** *Impostazioni → Installa l'app*, oppure la voce *Installa app* nel menu del browser.
 - **iPhone e iPad:** *Condividi → Aggiungi alla schermata Home*. Al primo avvio bisogna accedere di nuovo.
 
-Senza connessione compare solo un avviso: messaggi e codice dell'app non vengono conservati per l'uso offline. Non ci sono ancora notifiche ad app chiusa.
+Senza connessione compare solo un avviso: messaggi e codice dell'app non vengono conservati per l'uso offline.
+
+## Notifiche push
+
+Ogni utente le attiva da *Impostazioni → Notifiche*, su ciascun dispositivo. Su iPhone e iPad (iOS 16.4 o successivo) bisogna prima aggiungere l'app alla schermata Home e aprirla da lì.
+
+- L'avviso dice solo quanti messaggi ci sono da leggere: mai il mittente o il testo.
+- Parte dopo 2 secondi, e solo se nel frattempo il messaggio non è stato letto.
+- Uscendo dall'account le notifiche si fermano; riprendono al nuovo accesso.
+- Non c'è nulla da configurare: le chiavi si creano al primo avvio e stanno nel database, quindi anche nei backup.
+
+**Che cosa passa all'esterno:** gli avvisi arrivano ai dispositivi tramite il servizio del browser (Google, Apple, Mozilla o Microsoft), che riceve un segnale vuoto. Può quindi sapere quando un dispositivo viene avvisato e da quale sito, ma non da chi né che cosa c'è scritto. Il server deve poter uscire su internet in HTTPS (porta 443).
 
 ## Pannello di amministrazione
 

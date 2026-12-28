@@ -2,9 +2,11 @@
 import { $, el, api, openSession, logout, setStatus, formatBytes } from './common.js';
 import { derivePassword, newSalt } from './crypto.js';
 import { setupPasswordForm } from './password.js';
+import { syncPush } from './push.js';
 
 const { me } = await openSession();
 if (!me.isAdmin) { location.replace('/'); await new Promise(() => {}); }
+syncPush().catch(() => {});
 $('logout').onclick = () => logout(me);
 $('email').textContent = me.email;
 setupPasswordForm(me);
