@@ -14,7 +14,8 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 - Blocco dell'utente per 1 ora dopo 3 login falliti dallo stesso IP
 - Eliminazione del proprio account
 - Cambio della propria password
-- Pagina amministrativa per creare, sbloccare ed eliminare utenti e reimpostarne la password
+- App installabile su telefono e computer (PWA)
+- Pannello di amministrazione separato dalle chat, per gestire utenti, ruoli e registrazioni
 
 ## Avvio rapido
 
@@ -33,7 +34,7 @@ Serve Docker con il plugin Compose (versione 2). L'immagine è già pronta su `g
    docker compose up -d --wait
    ```
 
-L'app risponde in HTTP sulla porta 8080, ma **per usarla serve HTTPS**: i browser permettono la crittografia solo sulle pagine sicure (o su `localhost`). Configura quindi il [reverse proxy](#reverse-proxy-https) e apri l'indirizzo `https://`. Entra con l'email e la password dell'amministratore: nel menu trovi la voce **Admin**.
+L'app risponde in HTTP sulla porta 8080, ma **per usarla serve HTTPS**: i browser permettono la crittografia solo sulle pagine sicure (o su `localhost`). Configura quindi il [reverse proxy](#reverse-proxy-https) e apri l'indirizzo `https://`. Entra con l'email e la password dell'amministratore: si apre il [pannello di amministrazione](#pannello-di-amministrazione).
 
 ### Con Arcane
 
@@ -123,6 +124,25 @@ location / {
 
 > **Importante:** la porta HTTP deve essere raggiungibile solo dal reverse proxy. Chi vi accede direttamente può falsificare il proprio IP e viaggia senza cifratura. Limitala con il firewall o con `APP_BIND`. Le porte pubblicate da Docker possono scavalcare le regole di `ufw`.
 
+## Installare l'app sul telefono
+
+Serve l'indirizzo HTTPS. Chiacchiere si apre poi a tutto schermo, con la sua icona.
+
+- **Android, Chrome ed Edge:** *Impostazioni → Installa l'app*, oppure la voce *Installa app* nel menu del browser.
+- **iPhone e iPad:** *Condividi → Aggiungi alla schermata Home*. Al primo avvio bisogna accedere di nuovo.
+
+Senza connessione compare solo un avviso: messaggi e codice dell'app non vengono conservati per l'uso offline. Non ci sono ancora notifiche ad app chiusa.
+
+## Pannello di amministrazione
+
+Si trova all'indirizzo `/admin`, ha un menu proprio e si apre da solo quando un amministratore accede. Dalle chat si raggiunge dalle Impostazioni.
+
+- **Riepilogo:** utenti, collegati in questo momento, messaggi, spazio occupato e disco libero. Qui si aprono o chiudono le registrazioni: se sono chiuse, solo gli amministratori creano nuovi account.
+- **Utenti:** ricerca, creazione, sblocco, password temporanea, disconnessione da tutti i dispositivi, ruolo di amministratore ed eliminazione.
+- **Il mio account:** cambio della propria password.
+
+L'amministratore non può leggere le chat degli altri. Nessuno può togliere il ruolo a sé stesso, quindi resta sempre almeno un amministratore.
+
 ## Regole di funzionamento
 
 **Blocco del login.** Tre password errate per lo stesso utente, dallo stesso IP e nell'arco di un'ora, bloccano quell'utente per un'ora da qualsiasi IP, anche con la password corretta. Un login riuscito azzera il conteggio di quell'IP. Le sessioni già aperte restano attive. Di conseguenza, chi conosce l'email di un utente può bloccarne l'accesso di proposito: l'amministratore può sbloccarlo subito.
@@ -157,7 +177,7 @@ Tutto avviene nel browser con WebCrypto:
 - ogni chat ha una chiave casuale (AES-256-GCM), cifrata separatamente per ogni membro e sostituita quando qualcuno entra, esce o reimposta le chiavi;
 - ogni file ha una chiave propria, contenuta nel messaggio cifrato.
 
-**Che cosa vede chi gestisce il server:** email, nickname, amicizie, membri dei gruppi, orari, chi scrive a chi, numero e dimensione di messaggi e file. Non vede testi, file, nomi dei file e dei gruppi.
+**Che cosa vede chi gestisce il server:** email, nickname, amicizie, membri dei gruppi, orari, ultimo accesso, chi scrive a chi, numero e dimensione di messaggi e file. Non vede testi, file, nomi dei file e dei gruppi.
 
 **Limiti da conoscere:**
 

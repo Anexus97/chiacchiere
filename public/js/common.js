@@ -63,13 +63,14 @@ export function requireEncryption() {
     el('p', {}, 'I messaggi sono cifrati nel tuo browser, che lo permette solo in HTTPS. Apri l\'app con un indirizzo che inizia per https://.'))));
   return false;
 }
-async function logout(me) {
+export async function logout(me) {
   await api('/logout', { method: 'POST' }).catch(() => {});
   if (me) await forgetIdentity(me.id).catch(() => {});
   location.replace('/login');
 }
 
-export async function start() {
+// Sessione valida e chiave privata presente su questo dispositivo, altrimenti si torna al login.
+export async function openSession() {
   if (!requireEncryption()) await new Promise(() => {});
   const me = await api('/me');
   const identity = await loadIdentity(me.id);
@@ -79,6 +80,13 @@ export async function start() {
     await new Promise(() => {});
   }
   document.documentElement.dataset.textSize = me.textSize;
+  addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+  return { me, privateKey: identity.privateKey };
+}
+
+// Pagine delle chat: menu e aggiornamenti in tempo reale. Il pannello di amministrazione è a parte.
+export async function start() {
+  const { me, privateKey } = await openSession();
   const here = location.pathname.replace(/\.html$/, '').replace('/index', '/');
   const link = (href, label) => {
     const a = el('a', { href }, label);
@@ -90,8 +98,7 @@ export async function start() {
   friends.append(badge);
   const exit = el('button', { className: 'quiet', onclick: () => logout(me) }, 'Esci');
   $('nav').replaceWith(el('nav', { className: 'nav' },
-    link('/', 'Chat'), friends, link('/settings', 'Impostazioni'),
-    me.isAdmin ? link('/admin', 'Admin') : null, exit));
+    link('/', 'Chat'), friends, link('/settings', 'Impostazioni'), exit));
 
   const events = new EventSource('/api/events');
   const refreshBadge = async () => {
@@ -107,6 +114,5 @@ export async function start() {
     if (events.readyState === EventSource.CLOSED) api('/me').catch(() => {});
   });
   addEventListener('pagehide', () => events.close());
-  addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
-  return { me, events, privateKey: identity.privateKey };
+  return { me, events, privateKey };
 }

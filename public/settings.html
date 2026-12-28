@@ -2,9 +2,13 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Impostazioni · Chiacchiere</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#221e2b" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/js/settings.js"></script>
 </head>
@@ -12,6 +16,7 @@
 <div id="nav"></div>
 <main class="page">
   <h1>Impostazioni</h1>
+  <p id="admin-link" hidden><a class="button" href="/admin">Apri il pannello di amministrazione</a></p>
   <form method="dialog" id="profile" class="card">
     <h2>Profilo e aspetto</h2>
     <p class="muted">Email per il login: <strong id="email"></strong></p>
@@ -28,6 +33,11 @@
     <p id="status" role="status"></p>
     <button class="primary">Salva</button>
   </form>
+  <section class="card">
+    <h2>Installa l'app</h2>
+    <p id="install-text"></p>
+    <div class="actions"><button id="install" hidden>Installa</button></div>
+  </section>
   <section class="card">
     <h2>Spazio occupato dalle chat</h2>
     <dl id="totals" class="totals"></dl>

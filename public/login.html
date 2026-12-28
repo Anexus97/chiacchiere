@@ -2,9 +2,13 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Accedi · Chiacchiere</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#221e2b" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/js/login.js"></script>
 </head>
@@ -12,7 +16,7 @@
 <main class="auth">
   <h1><img src="/favicon.svg" alt="" width="40" height="40"> Chiacchiere</h1>
   <form method="dialog" id="form" class="card" hidden>
-    <div class="switch" role="group" aria-label="Accesso o registrazione">
+    <div class="switch" id="switch" role="group" aria-label="Accesso o registrazione">
       <button type="button" id="tab-login" aria-pressed="true">Accedi</button>
       <button type="button" id="tab-register" aria-pressed="false">Registrati</button>
     </div>

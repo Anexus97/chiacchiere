@@ -47,6 +47,14 @@ export const migrate = () => transaction((q) => q(`
   CREATE TABLE IF NOT EXISTS server_secret (id boolean PRIMARY KEY DEFAULT true CHECK (id), value text NOT NULL);
   INSERT INTO server_secret (value) VALUES (gen_random_uuid()::text || gen_random_uuid()::text) ON CONFLICT DO NOTHING;
 
+  -- Impostazioni modificabili dal pannello di amministrazione (una sola riga).
+  CREATE TABLE IF NOT EXISTS server_settings (
+    id boolean PRIMARY KEY DEFAULT true CHECK (id),
+    registration_open boolean NOT NULL DEFAULT true
+  );
+  INSERT INTO server_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at timestamptz;
+
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash text PRIMARY KEY,
     user_id integer NOT NULL REFERENCES users ON DELETE CASCADE,

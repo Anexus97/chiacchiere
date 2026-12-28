@@ -223,6 +223,62 @@ test('amministrazione: crea ed elimina utenti, sempre almeno un admin', async ()
   assert.equal((await admin.call('DELETE', '/api/me', { currentAuth: admin.auth })).status, 409);
 });
 
+test('amministrazione: riepilogo, ruoli e disconnessione', async () => {
+  const [u, other] = await registerAll('ruolo', 'ruolo2');
+  const find = async (who) => (await admin.ok('GET', '/api/admin/users')).find((x) => x.id === who.id);
+  const row = await find(u);
+  assert.deepEqual([row.isAdmin, row.online, row.mediaBytes, row.temporaryPassword], [false, false, 0, false]);
+  assert.ok(Date.now() - new Date(row.lastLoginAt) < 60000);
+  const overview = await admin.ok('GET', '/api/admin/overview');
+  assert.ok(overview.users >= 3 && overview.admins >= 1 && overview.diskTotal >= overview.diskFree && overview.databaseBytes > 0);
+
+  const me = await admin.ok('GET', '/api/me');
+  assert.equal((await admin.call('PATCH', `/api/admin/users/${me.id}`, { isAdmin: false })).status, 400);
+  assert.equal((await admin.call('PATCH', `/api/admin/users/${u.id}`, { isAdmin: 'true' })).status, 400);
+  assert.equal((await admin.call('PATCH', '/api/admin/users/2147483647', { isAdmin: true })).status, 404);
+  for (const x of [u, other]) await admin.ok('PATCH', `/api/admin/users/${x.id}`, { isAdmin: true });
+  // Due admin che si tolgono il ruolo a vicenda: ne resta sempre uno.
+  const results = await Promise.all([[u, other], [other, u]].map(([a, b]) => a.call('PATCH', `/api/admin/users/${b.id}`, { isAdmin: false })));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 403]);
+  for (const x of [u, other]) await admin.ok('PATCH', `/api/admin/users/${x.id}`, { isAdmin: false });
+  assert.equal((await u.call('GET', '/api/admin/users')).status, 403, 'il ruolo cade subito');
+
+  await admin.ok('POST', `/api/admin/users/${u.id}/logout`);
+  assert.equal((await u.call('GET', '/api/me')).status, 401);
+  assert.equal((await login(u, 'ruolo')).status, 200, 'può rientrare');
+});
+
+test("registrazioni chiuse: solo l'admin crea account", async () => {
+  const { body } = await identityFor(PASSWORD);
+  const post = () => new Client().call('POST', '/api/register', { email: email('chiuso'), nickname: nick('chiuso'), ...body });
+  assert.equal((await admin.call('PATCH', '/api/admin/settings', { registrationOpen: 'no' })).status, 400);
+  await admin.ok('PATCH', '/api/admin/settings', { registrationOpen: false });
+  try {
+    assert.deepEqual(await new Client().ok('GET', '/api/registration'), { open: false });
+    assert.equal((await post()).status, 403);
+    const { id } = await admin.ok('POST', '/api/admin/users', { email: email('invitato'), nickname: nick('invitato'), ...await temporary(PASSWORD) });
+    assert.ok(id);
+  } finally { await admin.ok('PATCH', '/api/admin/settings', { registrationOpen: true }); }
+  assert.equal((await post()).status, 201);
+});
+
+test('PWA: manifesto, icone e service worker', async () => {
+  const guest = new Client();
+  const res = await guest.call('GET', '/manifest.webmanifest');
+  assert.match(res.headers.get('content-type'), /application\/manifest\+json/);
+  assert.equal(res.json.display, 'standalone');
+  for (const icon of [...res.json.icons, { src: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }]) {
+    const { status, data } = await guest.call('GET', icon.src);
+    assert.equal(status, 200, icon.src);
+    if (icon.type === 'image/png') assert.equal(`${data.readUInt32BE(16)}x${data.readUInt32BE(20)}`, icon.sizes, icon.src);
+  }
+  const worker = await guest.call('GET', '/sw.js');
+  assert.match(worker.headers.get('content-type'), /javascript/);
+  for (const [, path] of worker.data.toString().match(/FILES = \[(.*?)\]/)[1].matchAll(/'(.*?)'/g)) {
+    assert.equal((await guest.call('GET', path)).status, 200, path);
+  }
+});
+
 test('il logout chiude la sessione', async () => {
   const u = await register('tina');
   const old = u.cookie;
@@ -572,7 +628,7 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
     ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
     ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1'], ['DELETE', '/conversations/1?scope=all']]);
-  const adminOnly = [['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
+  const adminOnly = [['GET', '/admin/overview'], ['PATCH', '/admin/settings'], ['PATCH', '/admin/users/1'], ['POST', '/admin/users/1/logout'], ['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
     ['POST', '/admin/users/1/password'], ['DELETE', '/admin/users/1'], ['GET', '/ADMIN/users'], ['GET', '/admin//users']];
   for (const [method, path] of [...reserved, ...members, ...adminOnly]) {
     assert.equal((await guest.call(method, `/api${path}`)).status, 401, `${method} ${path}`);

@@ -1,4 +1,5 @@
 import { $, api, requireEncryption } from './common.js';
+import './pwa.js';
 import {
   derivePassword, newSalt, createIdentity, lockSecret, unlockSecret, importSecret, newRecoveryCode, recoveryKey,
 } from './crypto.js';
@@ -6,10 +7,14 @@ import { saveIdentity, forgetOthers } from './keystore.js';
 
 const form = $('form');
 let registering = false;
+let home = '/'; // gli amministratori entrano nel loro pannello, gli altri nelle chat
 let pending = null; // dati del login in attesa di una nuova password
 
 const show = (id) => { for (const x of ['form', 'change', 'recovery']) $(x).hidden = x !== id; };
-if (requireEncryption()) show('form');
+if (requireEncryption()) {
+  show('form');
+  api('/registration').then(({ open }) => { $('switch').hidden = !open; }).catch(() => {});
+}
 
 function setMode(register) {
   registering = register;
@@ -40,10 +45,11 @@ async function newIdentity(passwordKey) {
   };
 }
 async function finish(publicKey, secret, code) {
-  const { id } = await api('/me');
+  const { id, isAdmin } = await api('/me');
+  if (isAdmin) home = '/admin';
   await saveIdentity(id, publicKey, await importSecret(secret));
   await forgetOthers(id);
-  if (!code) { location.replace('/'); return; }
+  if (!code) { location.replace(home); return; }
   $('code').textContent = code;
   show('recovery');
 }
@@ -113,4 +119,4 @@ $('copy').onclick = async () => {
   $('copy').textContent = 'Copiato';
 };
 $('saved').onchange = () => { $('enter').disabled = !$('saved').checked; };
-$('enter').onclick = () => location.replace('/');
+$('enter').onclick = () => location.replace(home);

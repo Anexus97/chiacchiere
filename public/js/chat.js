@@ -1,4 +1,5 @@
 import { $, el, api, start, applyBackground, setStatus, formatBytes, saveFile } from './common.js';
+import './pwa.js';
 import { securityCode } from './crypto.js';
 import { pinsFor, loadWarnings, saveWarnings } from './keystore.js';
 import { ChatSession } from './session.js';

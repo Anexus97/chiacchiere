@@ -18,7 +18,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
+body { margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
 h1 { font-size: 1.5rem; margin: 0 0 1rem; }
 h2 { font-size: 1.1rem; margin: 0; }
 p { margin: 0; }
@@ -167,3 +167,22 @@ dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .list-head .button { font-size: .9rem; }
 .choice { display: grid; gap: .2rem; text-align: left; white-space: normal; padding: .8rem 1rem; }
 .choice span { color: var(--ink); font-size: .9rem; }
+
+/* Pannello di amministrazione: barra scura, per distinguerlo a colpo d'occhio dalle chat */
+.admin-nav { align-items: center; background: #2d1f47; color: #fff; border-color: #2d1f47; }
+.admin-nav strong { padding: 0 .8rem; white-space: nowrap; }
+.admin-nav a[aria-current] { background: #5b3a8c; }
+.admin-nav :focus-visible { outline-color: #ffd166; }
+.nav-end { display: flex; margin-left: auto; }
+.rows.users li + li { border-top: 1px solid var(--line); }
+.users .member { overflow-wrap: anywhere; }
+.users .member p { font-size: .9rem; }
+.users .tag { display: inline-block; }
+.tag.error { color: var(--danger); border-color: currentColor; }
+.tag.success { color: var(--success); border-color: currentColor; }
+@media (max-width: 700px) {
+  .admin-nav { flex-wrap: wrap; }
+  .admin-nav strong { width: 100%; }
+}
+.page.wide > [role="status"] { position: sticky; top: .5rem; z-index: 1; padding: .6rem 1rem; background: var(--surface); border: 1px solid currentColor; border-radius: 8px; }
+.line input { width: 100%; min-width: 0; }

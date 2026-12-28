@@ -6,10 +6,10 @@ import { pool, query, transaction, migrate } from './db.js';
 import { hashPassword, verifyPassword, newToken, hashToken } from './security.js';
 import { MEDIA_DIR, deleteMedia } from './media.js';
 import {
-  HttpError, fail, text, id, base64, clientIp, limitByIp, limitByUser, notify, openStream, closeStreams, closeAllStreams,
+  HttpError, fail, text, id, base64, clientIp, limitByIp, limitByUser, notify, openStream, closeStreams, closeAllStreams, onlineUsers,
 } from './http.js';
 import {
-  router as conversations, MAX_UPLOAD_MB, ensureDirect, removeUserData, resetUserKeys, contactsOf, deleteStaleUploads,
+  router as conversations, MAX_UPLOAD_MB, MAX_STORAGE_MB, ensureDirect, removeUserData, resetUserKeys, contactsOf, deleteStaleUploads,
 } from './conversations.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -134,10 +134,15 @@ async function startSession(req, res, userId, passwordHash = null) {
      RETURNING user_id`,
     [hashToken(token), userId, SESSION_DAYS, passwordHash]);
   if (!rows.length) fail(401, 'Email o password non corretti.');
+  await query('UPDATE users SET last_login_at = now() WHERE id = $1', [userId]);
   res.cookie('session', token, { ...cookieOptions(req), maxAge: SESSION_DAYS * 86400000 });
 }
 
+const registrationOpen = async () => (await query('SELECT registration_open AS open FROM server_settings'))[0].open;
+api.get('/registration', async (req, res) => res.json({ open: await registrationOpen() }));
+
 api.post('/register', limitByIp(20, 60), async (req, res) => {
+  if (!(await registrationOpen())) fail(403, "Le registrazioni sono chiuse: chiedi un account all'amministratore.");
   const { auth, salt } = validAuth(req.body);
   const { email, nickname } = req.body;
   const userId = await createUser({ email, nickname, secret: auth, salt, identity: validIdentity(req.body) });
@@ -382,11 +387,41 @@ admin.use((req, res, next) => {
   next();
 });
 
+// Solo conteggi e dimensioni: il contenuto delle chat è cifrato e resta illeggibile anche da qui.
+admin.get('/overview', async (req, res) => {
+  const [counts] = await query(
+    `SELECT (SELECT count(*)::int FROM users) AS users,
+       (SELECT count(*)::int FROM users WHERE is_admin) AS admins,
+       (SELECT count(*)::int FROM users WHERE locked_until > now()) AS locked,
+       (SELECT count(*)::int FROM conversations WHERE user_a IS NULL) AS groups,
+       (SELECT count(*)::int FROM messages) AS messages,
+       (SELECT coalesce(sum(media_size), 0)::float8 FROM messages) AS "mediaBytes",
+       pg_database_size(current_database())::float8 AS "databaseBytes"`);
+  const disk = await fs.statfs(MEDIA_DIR);
+  res.json({
+    ...counts, online: onlineUsers().length, registrationOpen: await registrationOpen(),
+    diskFree: disk.bavail * disk.bsize, diskTotal: disk.blocks * disk.bsize,
+    maxUploadMb: MAX_UPLOAD_MB, maxStorageMb: MAX_STORAGE_MB,
+  });
+});
+
+admin.patch('/settings', async (req, res) => {
+  const open = req.body?.registrationOpen;
+  if (typeof open !== 'boolean') fail(400, 'Impostazione non valida.');
+  await query('UPDATE server_settings SET registration_open = $1', [open]);
+  res.json({ ok: true });
+});
+
 admin.get('/users', async (req, res) => {
-  res.json(await query(
-    `SELECT id, email, nickname, is_admin AS "isAdmin", created_at AS "createdAt",
-       CASE WHEN locked_until > now() THEN locked_until END AS "lockedUntil"
-     FROM users ORDER BY lower(nickname)`));
+  const online = new Set(onlineUsers());
+  const users = await query(
+    `SELECT u.id, u.email, u.nickname, u.is_admin AS "isAdmin", u.created_at AS "createdAt", u.last_login_at AS "lastLoginAt",
+       CASE WHEN u.locked_until > now() THEN u.locked_until END AS "lockedUntil",
+       u.temporary_password AS "temporaryPassword", coalesce(f.bytes, 0)::float8 AS "mediaBytes"
+     FROM users u LEFT JOIN (
+       SELECT coalesce(owner_id, sender_id) AS user_id, sum(media_size) AS bytes FROM messages GROUP BY 1
+     ) f ON f.user_id = u.id ORDER BY lower(u.nickname)`);
+  res.json(users.map((u) => ({ ...u, online: online.has(u.id) })));
 });
 
 admin.post('/users', async (req, res) => {
@@ -395,6 +430,30 @@ admin.post('/users', async (req, res) => {
   res.status(201).json({
     id: await createUser({ email, nickname, secret: auth, salt, isAdmin: isAdmin === true, temporary: true }),
   });
+});
+
+admin.patch('/users/:id', async (req, res) => {
+  const userId = id(req.params.id);
+  const isAdmin = req.body?.isAdmin;
+  if (typeof isAdmin !== 'boolean') fail(400, 'Richiesta non valida.');
+  if (userId === req.user.id) fail(400, 'Non puoi cambiare il tuo ruolo: chiedi a un altro amministratore.');
+  await transaction(async (q) => {
+    await q('SELECT pg_advisory_xact_lock(1)'); // due admin che si tolgono il ruolo a vicenda: vale solo il primo
+    const [me] = await q('SELECT is_admin FROM users WHERE id = $1', [req.user.id]);
+    if (!me?.is_admin) fail(403, 'Area riservata agli amministratori.');
+    const rows = await q('UPDATE users SET is_admin = $2 WHERE id = $1 RETURNING id', [userId, isAdmin]);
+    if (!rows.length) fail(404, 'Utente non trovato.');
+  });
+  res.json({ ok: true });
+});
+
+admin.post('/users/:id/logout', async (req, res) => {
+  const userId = id(req.params.id);
+  if (userId === req.user.id) fail(400, 'Per uscire usa il pulsante Esci.');
+  const [user] = await query('SELECT id FROM users WHERE id = $1', [userId]);
+  if (!user) fail(404, 'Utente non trovato.');
+  await endSessions(userId);
+  res.json({ ok: true });
 });
 
 admin.post('/users/:id/unlock', async (req, res) => {

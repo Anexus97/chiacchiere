@@ -1,4 +1,5 @@
 import { $, el, api, start, setStatus } from './common.js';
+import './pwa.js';
 
 const { events } = await start();
 

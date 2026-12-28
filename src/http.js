@@ -71,4 +71,5 @@ export function notify(userIds, event, data = {}) {
 export function closeStreams(userId, test = () => true) {
   for (const stream of streams.get(userId) || []) if (test(stream.session)) stream.res.end();
 }
+export const onlineUsers = () => [...streams.keys()];
 export const closeAllStreams = () => { for (const userId of streams.keys()) closeStreams(userId); };
