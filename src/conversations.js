@@ -27,7 +27,7 @@ const ARE_FRIENDS = (a, b) => `EXISTS (SELECT 1 FROM friendships f WHERE f.accep
 const ACCESS = `(c.user_a IS NULL OR ${ARE_FRIENDS('c.user_a', 'c.user_b')})`;
 // Messaggi che un membro (alias "me") può vedere: da quando ha la chiave, più quelli importati da lui.
 const VISIBLE = `m.conversation_id = me.conversation_id
-  AND (m.owner_id = me.user_id OR (m.owner_id IS NULL AND m.epoch >= me.joined_epoch))`;
+  AND (m.owner_id = me.user_id OR (m.owner_id IS NULL AND m.epoch >= me.joined_epoch AND m.id > me.cleared_id))`;
 const MESSAGE = `m.id, m.uid, m.conversation_id AS "conversationId", m.sender_id AS "senderId", m.epoch, m.ciphertext,
   m.media_key IS NOT NULL AS "hasFile", m.media_size::float8 AS "fileSize", m.created_at AS "createdAt",
   m.edited_at AS "editedAt", m.owner_id IS NOT NULL AS imported,
@@ -220,6 +220,48 @@ router.patch('/conversations/:id', limitGroups, groupAdmin, async (req, res) => 
   res.json({ ok: true });
 });
 
+/* ---------- Eliminazione di una chat ---------- */
+
+// Solo per me: via i miei messaggi importati e le mie chiavi. I messaggi condivisi si cancellano
+// davvero appena non resta nessuno che possa vederli.
+async function clearForUser(q, conversationId, userId) {
+  const files = await q('DELETE FROM messages WHERE conversation_id = $1 AND owner_id = $2 RETURNING media_key', [conversationId, userId]);
+  await q('DELETE FROM conversation_keys WHERE conversation_id = $1 AND user_id = $2', [conversationId, userId]);
+  await q(
+    `UPDATE conversation_members m SET joined_epoch = c.epoch + 1,
+       cleared_id = coalesce((SELECT max(id) FROM messages WHERE conversation_id = c.id), m.cleared_id)
+     FROM conversations c WHERE c.id = m.conversation_id AND c.id = $1 AND m.user_id = $2`, [conversationId, userId]);
+  await q('UPDATE conversations SET rekey_needed = true WHERE id = $1', [conversationId]);
+  files.push(...await q(
+    `DELETE FROM messages m WHERE m.conversation_id = $1 AND m.owner_id IS NULL AND NOT EXISTS (
+       SELECT 1 FROM conversation_members me WHERE ${VISIBLE}) RETURNING media_key`, [conversationId]));
+  return files;
+}
+// Per tutti: un gruppo sparisce; una chat a due resta vuota, pronta se gli amici riprendono a scriversi.
+async function deleteForAll(q, chat) {
+  const files = await q('DELETE FROM messages WHERE conversation_id = $1 RETURNING media_key', [chat.id]);
+  if (chat.isGroup) await q('DELETE FROM conversations WHERE id = $1', [chat.id]);
+  else {
+    await q('DELETE FROM conversation_keys WHERE conversation_id = $1', [chat.id]);
+    await q('UPDATE conversations SET rekey_needed = true WHERE id = $1', [chat.id]);
+  }
+  return files;
+}
+router.delete('/conversations/:id', limitGroups, async (req, res) => {
+  const { scope } = req.query;
+  if (scope !== 'me' && scope !== 'all') fail(400, 'Richiesta non valida.');
+  const { files, users } = await transaction(async (q) => {
+    const chat = await membership(q, req.chat.id, req.user.id, 'FOR UPDATE OF c');
+    if (scope === 'me') return { files: await clearForUser(q, chat.id, req.user.id), users: [req.user.id] };
+    if (chat.isGroup && !chat.isAdmin) fail(403, 'Solo un amministratore del gruppo può eliminarlo per tutti.');
+    const users = await memberIds(q, chat.id);
+    return { files: await deleteForAll(q, chat), users };
+  });
+  await deleteMedia(files.map((f) => f.media_key).filter(Boolean));
+  notify(users, 'cleared', { conversationId: req.chat.id });
+  res.json({ ok: true });
+});
+
 // Nuova chiave della chat, generata nel browser di un membro e cifrata per ognuno degli altri.
 router.post('/conversations/:id/rekey', limitArchive, async (req, res) => {
   const epoch = id(req.body?.epoch);
@@ -296,8 +338,9 @@ router.post('/conversations/:id/messages', limitMessages, async (req, res) => {
 });
 
 // Chi può vedere un messaggio condiviso: i membri che ne hanno la chiave.
-const audience = async (q, conversationId, epoch) => (await q(
-  'SELECT user_id FROM conversation_members WHERE conversation_id = $1 AND joined_epoch <= $2', [conversationId, epoch])).map((r) => r.user_id);
+const audience = async (q, conversationId, epoch, messageId) => (await q(
+  'SELECT user_id FROM conversation_members WHERE conversation_id = $1 AND joined_epoch <= $2 AND cleared_id < $3',
+  [conversationId, epoch, messageId])).map((r) => r.user_id);
 
 // Modifica del testo di un proprio messaggio. Resta la chiave originale: lo leggono le stesse persone di prima.
 router.patch('/messages/:message', limitMessages, async (req, res) => {
@@ -313,7 +356,7 @@ router.patch('/messages/:message', limitMessages, async (req, res) => {
     if (old.epoch !== values[1]) fail(400, 'Richiesta non valida.');
     const [row] = await q(
       `UPDATE messages AS m SET ciphertext = $2, edited_at = now() WHERE id = $1 RETURNING ${MESSAGE}`, [messageId, values[0]]);
-    return { message: row, users: await audience(q, old.conversation_id, old.epoch) };
+    return { message: row, users: await audience(q, old.conversation_id, old.epoch, messageId) };
   });
   notify(users, 'edited', message);
   res.json(message);
@@ -330,7 +373,7 @@ router.delete('/messages/:message', limitMessages, async (req, res) => {
     await membership(q, old.conversation_id, req.user.id);
     const [row] = await q('DELETE FROM messages WHERE id = $1 RETURNING conversation_id, media_key, owner_id, epoch', [messageId]);
     if (!row) fail(404, 'Messaggio non trovato.');
-    return { row, users: row.owner_id ? [row.owner_id] : await audience(q, row.conversation_id, row.epoch) };
+    return { row, users: row.owner_id ? [row.owner_id] : await audience(q, row.conversation_id, row.epoch, messageId) };
   });
   if (row.media_key) await deleteMedia([row.media_key]);
   notify(users, 'deleted', { conversationId: row.conversation_id, id: messageId });

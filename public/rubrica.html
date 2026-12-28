@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rubrica · Chiacchiere</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/rubrica.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main class="page">
+  <h1>Rubrica</h1>
+  <p id="status" role="status"></p>
+  <section class="card" id="incoming-card" hidden><h2>Richieste ricevute</h2><ul id="incoming" class="rows"></ul></section>
+  <section class="card"><h2>I tuoi amici</h2>
+    <label id="search-field" hidden>Cerca <input id="search" type="search" autocomplete="off"></label>
+    <ul id="friends" class="rows"></ul></section>
+  <form method="dialog" id="add" class="card">
+    <h2>Aggiungi un amico</h2>
+    <label>Email o nickname <input name="user" required maxlength="254" autocapitalize="none"></label>
+    <button class="primary">Invia richiesta</button>
+  </form>
+  <section class="card" id="outgoing-card" hidden><h2>Richieste inviate</h2><ul id="outgoing" class="rows"></ul></section>
+</main>
+</body>
+</html>

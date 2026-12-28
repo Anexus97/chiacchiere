@@ -86,7 +86,7 @@ export async function start() {
     return a;
   };
   const badge = el('span', { className: 'badge', hidden: true });
-  const friends = link('/friends', 'Amici');
+  const friends = link('/rubrica', 'Rubrica');
   friends.append(badge);
   const exit = el('button', { className: 'quiet', onclick: () => logout(me) }, 'Esci');
   $('nav').replaceWith(el('nav', { className: 'nav' },

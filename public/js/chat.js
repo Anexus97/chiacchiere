@@ -35,19 +35,25 @@ function preview(chat) {
   const who = m.mine ? 'Tu: ' : chat.isGroup ? `${m.from}: ` : '';
   return who + (m.error ? 'Messaggio non leggibile' : m.media ? mediaLabel(m.media.type) : m.text);
 }
+// Gli amici senza messaggi stanno solo in rubrica; un gruppo invece si vede sempre.
 function renderChats() {
-  $('chats').replaceChildren(...session.chats.map((chat) => {
+  const visible = session.chats.filter((c) => c.last || c.isGroup || c.id === current);
+  $('chats').replaceChildren(...visible.map((chat) => {
     const link = el('a', { href: `#${chat.id}` },
       el('span', { className: `avatar${chat.isGroup ? ' group' : ''}`, ariaHidden: 'true' }, [...chat.title][0].toUpperCase()),
       el('span', { className: 'chat-text' },
         el('strong', {}, chat.title), el('span', { className: 'muted' }, preview(chat))),
       chat.unread ? el('span', { className: 'badge', title: 'Messaggi non letti' }, String(chat.unread)) : null);
     if (chat.id === current) link.setAttribute('aria-current', 'true');
+    link.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openMenu([[chat.isGroup ? 'Elimina o svuota' : 'Elimina chat', () => askDelete(chat), 'danger']], e.clientX, e.clientY);
+    });
     return el('li', {}, link);
   }));
-  if (!session.chats.length) {
-    $('chats').append(el('li', { className: 'empty' }, 'Non hai ancora chat. ',
-      el('a', { href: '/friends' }, 'Aggiungi un amico'), ' per iniziare.'));
+  if (!visible.length) {
+    $('chats').append(el('li', { className: 'empty' }, 'Nessuna chat. Scegli un amico dalla ',
+      el('a', { href: '/rubrica' }, 'rubrica'), ' per iniziare.'));
   }
 }
 function renderHeader() {
@@ -122,13 +128,13 @@ function bubble(m) {
     m.media ? mediaNode(m) : null,
     m.text ? el('p', {}, m.text) : null,
     actionsFor(m).length ? el('button', { className: 'more', title: 'Azioni', ariaLabel: 'Azioni sul messaggio',
-      onclick: (e) => { const box = e.currentTarget.getBoundingClientRect(); openMenu(m, box.left, box.bottom + 4); } }, '⋯') : null,
+      onclick: (e) => { const box = e.currentTarget.getBoundingClientRect(); openMenu(actionsFor(m), box.left, box.bottom + 4); } }, '⋯') : null,
     el('small', {}, ...footer(m)));
   node.addEventListener('contextmenu', (e) => {
     // Con del testo selezionato resta il menu del browser, per poterlo copiare.
     if (!actionsFor(m).length || !getSelection().isCollapsed) return;
     e.preventDefault();
-    openMenu(m, e.clientX, e.clientY);
+    openMenu(actionsFor(m), e.clientX, e.clientY);
   });
   return node;
 }
@@ -145,9 +151,9 @@ function actionsFor(m) {
   else if (m.mine) list.push(['Elimina per tutti', () => removeMessage(m), 'danger']);
   return list;
 }
-function openMenu(m, x, y) {
+function openMenu(actions, x, y) {
   const menu = $('menu');
-  menu.replaceChildren(...actionsFor(m).map(([label, action, className = '']) => {
+  menu.replaceChildren(...actions.map(([label, action, className = '']) => {
     const item = el('button', { className, onclick: async () => {
       menu.hidePopover();
       showError();
@@ -491,6 +497,49 @@ $('rename').onsubmit = (e) => {
   if (name) infoTask(async () => { await session.rename(current, name); return 'Nome aggiornato.'; });
 };
 $('add-members').onclick = () => { $('info').close(); openGroupDialog(chatOf(current)).catch(showError); };
+/* ---------- Eliminazione della chat ---------- */
+
+let deleting = null;
+function askDelete(chat) {
+  deleting = chat.id;
+  $('delete-title').textContent = chat.isGroup ? `Eliminare i messaggi di ${chat.title}?` : `Eliminare la chat con ${chat.title}?`;
+  const describe = (id, title, text) => {
+    $(id).querySelector('strong').textContent = title;
+    $(id).querySelector('span').textContent = text;
+  };
+  if (chat.isGroup) {
+    describe('delete-me', 'Svuota solo per me', 'Per te i messaggi spariscono, gli altri li conservano. Resti nel gruppo e vedrai i messaggi nuovi.');
+    describe('delete-all', 'Elimina il gruppo per tutti', 'Il gruppo, i messaggi e i file vengono cancellati per ogni membro.');
+  } else {
+    describe('delete-me', 'Elimina solo per me', `${chat.title} conserva i messaggi. Se riprendete a scrivervi, per te la chat riparte da zero.`);
+    describe('delete-all', 'Elimina per tutti', `Messaggi e file vengono cancellati anche per ${chat.title}. Resterete amici.`);
+  }
+  $('delete-all').hidden = chat.isGroup && !chat.isAdmin;
+  $('delete-error').textContent = '';
+  $('delete').showModal();
+}
+async function deleteChat(scope) {
+  const buttons = $('delete').querySelectorAll('button');
+  for (const b of buttons) b.disabled = true;
+  try {
+    await session.clear(deleting, scope);
+    $('delete').close();
+    closeChat(deleting);
+    await refresh();
+  } catch (err) { $('delete-error').textContent = err.message; }
+  for (const b of buttons) b.disabled = false;
+}
+function closeChat(id) {
+  if (current !== id) return;
+  $('info').close();
+  clearMessages();
+  location.hash = '';
+}
+$('delete-me').onclick = () => deleteChat('me');
+$('delete-all').onclick = () => deleteChat('all');
+$('delete-cancel').onclick = () => $('delete').close();
+$('delete-chat').onclick = () => { $('info').close(); askDelete(chatOf(current)); };
+
 $('leave').onclick = () => {
   if (!confirm('Uscire dal gruppo? Non potrai più leggerne i messaggi.')) return;
   infoTask(async () => { await session.removeMember(current, me.id); $('info').close(); });
@@ -539,7 +588,11 @@ events.addEventListener('deleted', (e) => {
   if (conversationId === current) { dropMessage(id); reloadIfLoading(); }
   refresh();
 });
-events.addEventListener('conversations', refresh);
+events.addEventListener('cleared', (e) => {
+  closeChat(JSON.parse(e.data).conversationId);
+  refresh();
+});
+events.addEventListener('conversations', () => refresh().then(() => session.repairNames()).catch(() => {}));
 events.addEventListener('friends', refresh);
 events.addEventListener('read', (e) => {
   const { conversationId, userId, lastRead } = JSON.parse(e.data);
@@ -560,6 +613,7 @@ events.addEventListener('open', () => {
 
 await refresh();
 await openFromHash();
+session.repairNames().then(renderChats).catch(() => {});
 // Cifra i messaggi inviati prima di questa versione. Quelli rimasti si riprovano alla prossima apertura.
 session.convertLegacy().then(async (done) => {
   if (!done) return;

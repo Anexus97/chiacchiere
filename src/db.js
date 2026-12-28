@@ -95,6 +95,8 @@ export const migrate = () => transaction((q) => q(`
     last_read_id integer NOT NULL DEFAULT 0,
     PRIMARY KEY (conversation_id, user_id)
   );
+  -- Chat eliminata "solo per me": i messaggi condivisi fino a questo id non sono più visibili.
+  ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS cleared_id integer NOT NULL DEFAULT 0;
   CREATE INDEX IF NOT EXISTS conversation_members_user ON conversation_members (user_id);
   -- La chiave della chat, cifrata una volta per ogni membro.
   CREATE TABLE IF NOT EXISTS conversation_keys (

@@ -311,13 +311,15 @@ api.delete('/me', limitPassword, async (req, res) => {
 
 api.get('/friends', async (req, res) => {
   const rows = await query(
-    `SELECT f.id, f.accepted, f.requester_id = $1 AS outgoing, u.nickname, u.id AS "userId", u.public_key IS NOT NULL AS ready
+    `SELECT f.id, f.accepted, f.requester_id = $1 AS outgoing, u.nickname, u.id AS "userId", u.public_key IS NOT NULL AS ready,
+       c.id AS "chatId"
      FROM friendships f
      JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+     LEFT JOIN conversations c ON c.user_a = least(f.requester_id, f.addressee_id) AND c.user_b = greatest(f.requester_id, f.addressee_id)
      WHERE $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.nickname)`, [req.user.id]);
   const pick = (test) => rows.filter(test).map(({ id, nickname }) => ({ id, nickname }));
   res.json({
-    friends: rows.filter((r) => r.accepted).map(({ id, nickname, userId, ready }) => ({ id, nickname, userId, ready })),
+    friends: rows.filter((r) => r.accepted).map(({ id, nickname, userId, ready, chatId }) => ({ id, nickname, userId, ready, chatId })),
     incoming: pick((r) => !r.accepted && !r.outgoing),
     outgoing: pick((r) => !r.accepted && r.outgoing),
   });
@@ -433,6 +435,7 @@ api.use(() => fail(404, 'Risorsa non trovata.'));
 
 /* ---------- Pagine ---------- */
 
+app.get('/friends', (req, res) => res.redirect('/rubrica')); // vecchio indirizzo
 app.use(express.static(path.join(import.meta.dirname, '../public'), { extensions: ['html'], cacheControl: false }));
 app.use((req, res) => res.redirect('/'));
 

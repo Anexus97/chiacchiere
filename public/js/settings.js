@@ -61,7 +61,7 @@ async function archiveTask(task) {
   for (const b of exportButtons) b.disabled = false;
 }
 $('export').onclick = $('export-before').onclick = () => archiveTask(async () => {
-  const zip = await exportChats(session, await session.load(), (n) => showArchive(`Messaggi elaborati: ${n}…`));
+  const zip = await exportChats(session, (await session.load()).filter((c) => c.last), (n) => showArchive(`Messaggi elaborati: ${n}…`));
   saveFile(zip, `chiacchiere-tutte-${new Date().toISOString().slice(0, 10)}.zip`);
   return 'Esportazione completata.';
 });

@@ -5,7 +5,8 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 - Registrazione e login con email (non verificata, serve solo come identificativo)
 - Chat in tempo reale tra utenti che hanno accettato l'amicizia, e gruppi fino a 50 persone
 - **Cifratura end-to-end**: messaggi, file e nomi dei gruppi sono leggibili solo da chi fa parte della chat
-- Modifica ed eliminazione dei messaggi inviati
+- Rubrica degli amici separata dalle chat
+- Modifica ed eliminazione dei messaggi inviati, eliminazione delle chat solo per sé o per tutti
 - Invio e salvataggio di immagini, video e audio, anche incollati o trascinati nella chat
 - Esportazione e importazione delle chat, singole o tutte insieme
 - Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
@@ -128,7 +129,12 @@ location / {
 
 **Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 30 esportazioni e 20 importazioni all'ora, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 
-**Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat a due sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita. I gruppi in comune restano.
+**Rubrica e amicizie.** Gli amici stanno nella **Rubrica**, separati dalle chat: si può essere amici senza avere una chat e viceversa eliminare una chat restando amici. Si inviano richieste per email o nickname esatti e con **Scrivi** si apre la conversazione. Rimuovendo un amico la chat a due non è più visibile a nessuno dei due, ma torna se l'amicizia viene ristabilita. I gruppi in comune restano.
+
+**Eliminazione di una chat.** Dal tasto destro sulla chat, o da **Info**, si può scegliere:
+
+- *Solo per me*: spariscono i messaggi e le chiavi di chi elimina; se si riprende a scrivere, per lui si riparte da zero. Gli altri conservano tutto. Il server cancella definitivamente i messaggi quando nessuno può più vederli; fino ad allora i file inviati contano nello spazio di chi li ha mandati. In un gruppo si resta membri.
+- *Per tutti*: messaggi, file e chiavi vengono cancellati subito per ogni partecipante. Nelle chat a due può farlo ciascuno dei due; in un gruppo solo un amministratore, e il gruppo sparisce.
 
 **Modifica ed eliminazione dei messaggi.** Con il tasto destro su un messaggio, o con il pulsante ⋯, si può modificare un proprio testo, eliminare un proprio messaggio, copiare il testo o scaricare foto, video e audio. Un messaggio modificato mostra l'etichetta "modificato" e resta leggibile dalle stesse persone di prima; la versione precedente non viene conservata. L'eliminazione vale per tutti e cancella anche il file dal server, ma non le copie già scaricate, esportate o importate dagli altri.
 

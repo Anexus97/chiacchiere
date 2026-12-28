@@ -116,7 +116,7 @@ const temporary = async (password) => {
 
 test('le pagine si aprono e le API richiedono il login', async () => {
   const guest = new Client();
-  for (const page of ['/', '/login', '/friends', '/settings', '/admin']) {
+  for (const page of ['/', '/login', '/rubrica', '/settings', '/admin']) {
     const res = await guest.call('GET', page);
     assert.equal(res.status, 200, page);
     assert.match(res.data.toString(), /Chiacchiere/);
@@ -571,7 +571,7 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
     ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
     ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
-    ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1']]);
+    ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1'], ['DELETE', '/conversations/1?scope=all']]);
   const adminOnly = [['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
     ['POST', '/admin/users/1/password'], ['DELETE', '/admin/users/1'], ['GET', '/ADMIN/users'], ['GET', '/admin//users']];
   for (const [method, path] of [...reserved, ...members, ...adminOnly]) {
@@ -735,4 +735,79 @@ test('eliminazione di un messaggio: per tutti, file compreso, solo da chi ha scr
   assert.equal((await b.call('DELETE', `/api/messages/${imported.id}`)).status, 404);
   await a.session.remove(imported);
   assert.deepEqual(await texts(a, chat), ['resta']);
+});
+
+test('elimina chat solo per me: si riparte da zero, gli altri conservano, poi il server cancella', async () => {
+  const [a, b] = await registerAll('clra', 'clrb');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'vecchio');
+  const photo = await b.session.send(chat, '', { name: 'f.png', bytes: PNG });
+  await importChats(a.session, await createZip([manifest(nick('clrb'), [{ uid: uid(), mine: true, body: 'importato', createdAt: '2020-01-01T00:00:00Z' }])]));
+  assert.equal((await a.call('DELETE', `/api/conversations/${chat}?scope=x`)).status, 400);
+  await a.session.clear(chat, 'me');
+  assert.deepEqual([await texts(a, chat), a.session.find(chat).last, a.session.find(chat).keys], [[], null, []]);
+  assert.equal((await a.call('GET', `/api/files/${photo.id}`)).status, 404);
+  assert.deepEqual(await texts(b, chat), ['vecchio', '']);
+  assert.deepEqual((await a.ok('GET', '/api/friends')).friends.map((f) => f.chatId), [chat], 'restano amici');
+  // Una modifica a un vecchio messaggio non lo fa ricomparire.
+  await b.session.send(chat, 'da capo');
+  assert.equal((await a.session.load())[0].unread, 1);
+  assert.deepEqual([await texts(a, chat), await texts(b, chat)], [['da capo'], ['vecchio', '', 'da capo']]);
+  await a.open(a.identity.secret); // anche su un nuovo dispositivo
+  assert.deepEqual(await texts(a, chat), ['da capo']);
+  // Quando anche l'altro la elimina, il messaggio che nessuno vede non esiste più: nemmeno chi l'ha scritto lo trova.
+  await b.session.clear(chat, 'me');
+  assert.equal((await b.call('DELETE', `/api/messages/${photo.id}`)).status, 404);
+  assert.deepEqual(await texts(a, chat), ['da capo']);
+});
+
+test('elimina chat per tutti: sparisce a entrambi, restano amici e possono riprendere', async () => {
+  const [a, b, x] = await registerAll('alla', 'allb', 'allx');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'uno');
+  const photo = await a.session.send(chat, '', { name: 'f.png', bytes: PNG });
+  await b.session.load();
+  assert.equal((await x.call('DELETE', `/api/conversations/${chat}?scope=all`)).status, 403);
+  await b.session.clear(chat, 'all');
+  assert.deepEqual([await texts(a, chat), await texts(b, chat)], [[], []]);
+  assert.equal((await a.call('GET', `/api/files/${photo.id}`)).status, 404);
+  assert.deepEqual([a.session.find(chat).keys, await a.ok('GET', '/api/me/storage')], [[], []]);
+  assert.equal((await a.ok('GET', '/api/friends')).friends.length, 1);
+  await a.session.send(chat, 'nuovo inizio');
+  assert.deepEqual(await texts(b, chat), ['nuovo inizio']);
+});
+
+test('gruppi: svuotare solo per me, eliminare per tutti solo da amministratore', async () => {
+  const [a, b, d] = await registerAll('grda', 'grdb', 'grdd');
+  await befriend(a, b);
+  await befriend(a, d);
+  const group = await a.session.createGroup('Nome', [b.id, d.id]);
+  await a.session.send(group, 'prima');
+  await b.session.load();
+  await b.session.clear(group, 'me');
+  assert.equal(b.session.find(group).title, 'Nome', 'il nome resta leggibile');
+  await d.session.load();
+  await d.session.send(group, 'dopo');
+  assert.deepEqual([await texts(b, group), await texts(a, group)], [['dopo'], ['prima', 'dopo']]);
+  assert.equal(b.session.find(group).members.length, 3);
+  await assert.rejects(b.session.clear(group, 'all'), denied(403));
+  await a.session.clear(group, 'all');
+  for (const u of [a, b, d]) {
+    assert.ok(!(await u.session.load()).some((c) => c.id === group));
+    assert.equal((await u.call('GET', `/api/conversations/${group}/messages`)).status, 403);
+  }
+});
+
+test('eliminazione e invii simultanei non lasciano la chat bloccata', async () => {
+  const [a, b] = await registerAll('raca', 'racb');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'x');
+  await b.session.load();
+  await Promise.all([a.session.send(chat, 'y'), b.session.clear(chat, 'me'), a.session.send(chat, 'z')]);
+  await b.session.send(chat, 'fine');
+  assert.equal((await texts(a, chat)).at(-1), 'fine');
+  assert.ok(!(await texts(b, chat)).includes('<illeggibile>'));
 });

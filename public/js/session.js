@@ -210,6 +210,22 @@ export class ChatSession {
     return this.api(`/messages/${view.id}`, { method: 'DELETE' });
   }
 
+  // scope: 'me' (riparto da zero, gli altri conservano i messaggi) oppure 'all'.
+  async clear(chatId, scope) {
+    const { isGroup, named, title } = this.find(chatId);
+    await this.api(`/conversations/${chatId}?scope=${scope}`, { method: 'DELETE' });
+    await this.load();
+    // Nei gruppi si resta membri: serve subito la nuova chiave, con il nome che ora conosciamo.
+    if (isGroup && scope === 'me') await this.rekey(chatId, named ? title : undefined);
+  }
+
+  // Il nome del gruppo è cifrato: un amministratore lo rende leggibile a chi ha solo la chiave più recente.
+  async repairNames() {
+    for (const chat of this.chats) {
+      if (chat.isAdmin && chat.named && !chat.rekeyNeeded && chat.nameEpoch < chat.epoch) await this.rename(chat.id, chat.title);
+    }
+  }
+
   /* ---------- Gruppi ---------- */
 
   async createGroup(name, members) {

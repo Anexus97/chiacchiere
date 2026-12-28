@@ -162,3 +162,8 @@ dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .menu button { display: block; width: 100%; text-align: left; border-color: transparent; background: none; }
 .menu button:hover, .menu button:focus-visible { background: var(--selected); }
 .editing { display: flex; justify-content: space-between; align-items: center; padding: .3rem 1rem; background: var(--selected); font-size: .9rem; }
+
+.list-head { flex-wrap: wrap; gap: .5rem; }
+.list-head .button { font-size: .9rem; }
+.choice { display: grid; gap: .2rem; text-align: left; white-space: normal; padding: .8rem 1rem; }
+.choice span { color: var(--ink); font-size: .9rem; }
