@@ -151,3 +151,14 @@ dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .author { display: block; font-size: .85rem; color: #5b3a8c; }
 .unreadable { font-style: italic; opacity: .8; }
 .media button { background: #0000; border-color: currentColor; color: inherit; white-space: normal; }
+
+/* Azioni sui messaggi */
+.edited { margin-right: .4rem; padding: 0 .35rem; border: 1px solid currentColor; border-radius: 6px; font-size: .7rem; }
+.bubble { position: relative; }
+.more { position: absolute; top: .2rem; right: .2rem; padding: 0 .5rem; line-height: 1.5rem; background: #fffc; color: #241d30; border-color: #0002; opacity: 0; }
+.bubble:hover .more, .more:focus-visible { opacity: 1; }
+@media (hover: none) { .more { position: relative; z-index: 1; inset: auto; float: right; margin: 0 -.3rem 0 .5rem; background: none; color: inherit; border-color: transparent; opacity: .7; } }
+.menu { position: fixed; inset: auto; margin: 0; padding: .3rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 6px 24px #0004; }
+.menu button { display: block; width: 100%; text-align: left; border-color: transparent; background: none; }
+.menu button:hover, .menu button:focus-visible { background: var(--selected); }
+.editing { display: flex; justify-content: space-between; align-items: center; padding: .3rem 1rem; background: var(--selected); font-size: .9rem; }

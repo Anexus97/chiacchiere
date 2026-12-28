@@ -5,7 +5,8 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 - Registrazione e login con email (non verificata, serve solo come identificativo)
 - Chat in tempo reale tra utenti che hanno accettato l'amicizia, e gruppi fino a 50 persone
 - **Cifratura end-to-end**: messaggi, file e nomi dei gruppi sono leggibili solo da chi fa parte della chat
-- Invio di immagini, video e audio, anche incollati o trascinati nella chat
+- Modifica ed eliminazione dei messaggi inviati
+- Invio e salvataggio di immagini, video e audio, anche incollati o trascinati nella chat
 - Esportazione e importazione delle chat, singole o tutte insieme
 - Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
 - Spazio occupato, con i file multimediali inviati e ricevuti separati dal testo
@@ -128,6 +129,8 @@ location / {
 **Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 30 esportazioni e 20 importazioni all'ora, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 
 **Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat a due sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita. I gruppi in comune restano.
+
+**Modifica ed eliminazione dei messaggi.** Con il tasto destro su un messaggio, o con il pulsante ⋯, si può modificare un proprio testo, eliminare un proprio messaggio, copiare il testo o scaricare foto, video e audio. Un messaggio modificato mostra l'etichetta "modificato" e resta leggibile dalle stesse persone di prima; la versione precedente non viene conservata. L'eliminazione vale per tutti e cancella anche il file dal server, ma non le copie già scaricate, esportate o importate dagli altri.
 
 **Gruppi.** Chiunque può crearne uno con i propri amici e ne diventa amministratore. Gli amministratori aggiungono i propri amici, rimuovono membri e cambiano il nome. Chi entra non vede i messaggi precedenti; chi esce o viene rimosso non può leggere quelli successivi. Se esce l'ultimo amministratore, il ruolo passa al membro più anziano.
 

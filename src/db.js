@@ -130,6 +130,7 @@ export const migrate = () => transaction((q) => q(`
   ALTER TABLE messages ADD COLUMN IF NOT EXISTS conversation_id integer REFERENCES conversations ON DELETE CASCADE;
   ALTER TABLE messages ADD COLUMN IF NOT EXISTS epoch integer NOT NULL DEFAULT 0;
   ALTER TABLE messages ADD COLUMN IF NOT EXISTS ciphertext text;
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at timestamptz;
 
   -- Aggiornamento dalle versioni senza cifratura né gruppi.
   DO $$ BEGIN

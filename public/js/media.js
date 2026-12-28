@@ -22,4 +22,9 @@ export const EXTENSIONS = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4',
   'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/wav': 'wav',
 };
+// Nome per il salvataggio: l'estensione segue il contenuto reale, non quella scelta da chi ha inviato.
+export function downloadName(name, type) {
+  const base = name.replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N} ._()-]/gu, '_').replace(/^\.+/, '').trim() || 'file';
+  return `${base}.${EXTENSIONS[type]}`;
+}
 export const mediaLabel = (type = '') => ({ image: 'Foto', video: 'Video', audio: 'Audio' })[type.split('/')[0]] || 'File';

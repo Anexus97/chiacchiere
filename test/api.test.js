@@ -490,7 +490,7 @@ test('eliminazione: solo il proprio account, chat a due comprese, gruppi salvi',
   assert.deepEqual(keys.map((k) => k.senderId), [null]);
   // Un server malevolo che spaccia una chiave anonima per quella attuale non ottiene messaggi.
   b.session.find(group).rekeyNeeded = false;
-  await assert.rejects(b.session.withKey(group, () => assert.fail()), /origine sconosciuta/);
+  await assert.rejects(b.session.withKey(group, () => assert.fail()), /account eliminato/);
   await b.session.load();
 
   // La stessa email e lo stesso nickname tornano liberi, senza nulla del vecchio account.
@@ -569,7 +569,7 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const user = await register('ospite');
   const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['PUT', '/me/keys'], ['PUT', '/me/recovery'],
     ['GET', '/me/storage'], ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
-    ['GET', '/legacy'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout']];
+    ['GET', '/legacy'], ['PATCH', '/messages/1'], ['DELETE', '/messages/1'], ['POST', '/legacy/1'], ['GET', '/files/1'], ['GET', '/conversations'], ['POST', '/conversations'], ['POST', '/logout']];
   const members = [['GET', 'messages'], ['POST', 'messages'], ['POST', 'read'], ['POST', 'files'], ['POST', 'rekey'], ['POST', 'known'],
     ['POST', 'imported'], ['POST', 'members'], ['DELETE', 'members/1']].map(([m, p]) => [m, `/conversations/1/${p}`]).concat([['PATCH', '/conversations/1']]);
   const adminOnly = [['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
@@ -681,4 +681,58 @@ test('un account eliminato non lascia tracce (la CI cerca "cancellami" nel datab
   await admin.ok('DELETE', `/api/admin/users/${a.id}`);
   assert.deepEqual(await texts(b, group), []);
   assert.ok(!JSON.stringify(await b.session.load()).includes('cancellami'));
+});
+
+test('modifica: solo chi ha scritto, sempre cifrata e con un segno che il server non può togliere', async () => {
+  const [a, b, d] = await registerAll('moda', 'modb', 'modd');
+  await befriend(a, b);
+  await befriend(a, d);
+  const group = await a.session.createGroup('g', [b.id]);
+  const sent = await a.session.send(group, 'errore');
+  a.sent.length = 0;
+  const edited = await a.session.edit(sent, `${SECRET} corretto`);
+  assert.deepEqual([edited.text, edited.edited, edited.revision], [`${SECRET} corretto`, true, 1]);
+  assert.ok(!a.sent.join('').includes(SECRET));
+  assert.equal((await a.session.edit(edited, `${SECRET} bis`)).revision, 2);
+  const [seen] = await read(b, group);
+  assert.deepEqual([seen.id, seen.text, seen.edited, seen.mine], [sent.id, `${SECRET} bis`, true, false]);
+  const { messages: [raw] } = await b.ok('GET', `/api/conversations/${group}/messages`);
+  assert.equal((await b.session.decrypt({ ...raw, editedAt: null })).edited, true);
+  await assert.rejects(b.session.edit({ ...seen }, 'falso'), denied(404));
+  const body = { epoch: raw.epoch, ciphertext: raw.ciphertext };
+  assert.equal((await d.call('PATCH', `/api/messages/${sent.id}`, body)).status, 404);
+  assert.equal((await a.call('PATCH', `/api/messages/${sent.id}`, { ...body, epoch: 9 })).status, 400);
+  // Chi entra dopo non vede il vecchio messaggio nemmeno se viene modificato.
+  await a.session.addMembers(group, [d.id]);
+  await a.session.edit((await read(a, group))[0], 'ancora');
+  assert.deepEqual(await texts(d, group), []);
+  const photo = await a.session.send(group, '', { name: 'f.png', bytes: PNG });
+  await assert.rejects(a.session.edit(photo, 'x'), denied(400));
+  // Uscito dal gruppo, non può più toccare nulla.
+  await a.session.removeMember(group, a.id);
+  assert.equal((await a.call('PATCH', `/api/messages/${sent.id}`, body)).status, 403);
+  assert.equal((await a.call('DELETE', `/api/messages/${sent.id}`)).status, 403);
+});
+
+test('eliminazione di un messaggio: per tutti, file compreso, solo da chi ha scritto', async () => {
+  const [a, b] = await registerAll('dela', 'delb');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  await a.session.send(chat, 'resta');
+  const photo = await a.session.send(chat, '', { name: 'f.png', bytes: PNG });
+  const zip = await exportChats(a.session, [a.session.find(chat)]);
+  await b.session.load();
+  assert.equal((await b.call('DELETE', `/api/messages/${photo.id}`)).status, 404);
+  await a.session.remove(photo);
+  assert.deepEqual(await texts(b, chat), ['resta']);
+  assert.equal((await b.call('GET', `/api/files/${photo.id}`)).status, 404);
+  assert.equal((await a.ok('GET', '/api/me/storage'))[0].mediaSent, 0);
+  assert.equal((await a.call('DELETE', `/api/messages/${photo.id}`)).status, 404);
+  assert.equal((await a.call('GET', `/api/conversations/${chat}/messages?before=${photo.id}`)).status, 409);
+  // Un messaggio importato si elimina solo per sé.
+  assert.equal((await importChats(a.session, zip)).imported, 1);
+  const imported = (await read(a, chat)).find((m) => m.imported);
+  assert.equal((await b.call('DELETE', `/api/messages/${imported.id}`)).status, 404);
+  await a.session.remove(imported);
+  assert.deepEqual(await texts(a, chat), ['resta']);
 });

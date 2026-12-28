@@ -2,7 +2,7 @@ import { $, el, api, start, applyBackground, setStatus, formatBytes, saveFile } 
 import { securityCode } from './crypto.js';
 import { pinsFor, loadWarnings, saveWarnings } from './keystore.js';
 import { ChatSession } from './session.js';
-import { detectType, mediaLabel } from './media.js';
+import { detectType, downloadName, mediaLabel } from './media.js';
 import { exportChats, importChats, importSummary } from './archive.js';
 
 const { me, events, privateKey } = await start();
@@ -88,8 +88,9 @@ function mediaNode(m) {
       const bytes = await session.download(m);
       const type = detectType(bytes); // mai fidarsi del tipo dichiarato
       if (!type) throw new Error('formato non riconosciuto');
-      const url = URL.createObjectURL(new Blob([bytes], { type }));
-      if (m.chatId !== current) { URL.revokeObjectURL(url); return; }
+      if (m.chatId !== current) return;
+      m.blob = new Blob([bytes], { type });
+      const url = URL.createObjectURL(m.blob);
       urls.push(url);
       const node = type.startsWith('image/')
         ? el('a', { href: url, target: '_blank', rel: 'noopener' }, el('img', { src: url, alt: m.media.name }))
@@ -110,16 +111,119 @@ function footer(m) {
     const others = chatOf(current)?.members.filter((x) => x.id !== me.id) || [];
     state = others.length && others.every((x) => x.lastRead >= m.id) ? ' · Letto' : ' · Inviato';
   }
-  return time.format(new Date(m.createdAt)) + state + (m.legacy ? ' · Non cifrato' : '');
+  return [m.edited ? el('span', { className: 'edited' }, 'modificato') : '',
+    time.format(new Date(m.createdAt)) + state + (m.legacy ? ' · Non cifrato' : '')];
 }
 function bubble(m) {
   const showName = !m.mine && (chatOf(current)?.isGroup || m.imported);
-  return el('div', { className: `bubble${m.mine ? ' mine' : ''}` },
+  const node = el('div', { className: `bubble${m.mine ? ' mine' : ''}` },
     showName ? el('strong', { className: 'author' }, m.from) : null,
     m.error ? el('p', { className: 'unreadable' }, 'Messaggio non leggibile su questo account.') : null,
     m.media ? mediaNode(m) : null,
     m.text ? el('p', {}, m.text) : null,
-    el('small', {}, footer(m)));
+    actionsFor(m).length ? el('button', { className: 'more', title: 'Azioni', ariaLabel: 'Azioni sul messaggio',
+      onclick: (e) => { const box = e.currentTarget.getBoundingClientRect(); openMenu(m, box.left, box.bottom + 4); } }, '⋯') : null,
+    el('small', {}, ...footer(m)));
+  node.addEventListener('contextmenu', (e) => {
+    // Con del testo selezionato resta il menu del browser, per poterlo copiare.
+    if (!actionsFor(m).length || !getSelection().isCollapsed) return;
+    e.preventDefault();
+    openMenu(m, e.clientX, e.clientY);
+  });
+  return node;
+}
+
+/* ---------- Azioni su un messaggio ---------- */
+
+function actionsFor(m) {
+  if (m.error) return m.mine ? [['Elimina', () => removeMessage(m), 'danger']] : [];
+  const list = [];
+  if (m.media) list.push([`Scarica ${mediaLabel(m.media.type).toLowerCase()}`, () => downloadMedia(m)]);
+  if (m.text) list.push(['Copia testo', () => navigator.clipboard.writeText(m.text)]);
+  if (m.mine && m.text && !m.media && !m.imported && !m.legacy) list.push(['Modifica', () => startEdit(m)]);
+  if (m.imported) list.push(['Elimina per me', () => removeMessage(m), 'danger']);
+  else if (m.mine) list.push(['Elimina per tutti', () => removeMessage(m), 'danger']);
+  return list;
+}
+function openMenu(m, x, y) {
+  const menu = $('menu');
+  menu.replaceChildren(...actionsFor(m).map(([label, action, className = '']) => {
+    const item = el('button', { className, onclick: async () => {
+      menu.hidePopover();
+      showError();
+      try { await action(); } catch (err) { showError(err); }
+    } }, label);
+    item.setAttribute('role', 'menuitem');
+    return item;
+  }));
+  menu.showPopover();
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+  menu.firstChild.focus();
+}
+$('menu').addEventListener('keydown', (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const items = [...$('menu').children];
+  items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+});
+$('messages').addEventListener('scroll', () => $('menu').hidePopover());
+
+async function downloadMedia(m) {
+  if (!m.blob) {
+    const bytes = await session.download(m);
+    const type = detectType(bytes);
+    if (!type) throw new Error('Formato del file non riconosciuto.');
+    m.blob = new Blob([bytes], { type });
+  }
+  saveFile(m.blob, downloadName(m.media.name, m.blob.type));
+}
+async function removeMessage(m) {
+  if (!confirm(m.imported ? 'Eliminare questo messaggio importato?' : 'Eliminare il messaggio per tutti? Non si può annullare.')) return;
+  await session.remove(m);
+  dropMessage(m.id);
+}
+function dropMessage(id) {
+  if (editing?.id === id) stopEdit();
+  messages = messages.filter((m) => m.id !== id);
+  render(true);
+}
+
+let editing = null; // messaggio in modifica
+let draft = ''; // testo che si stava scrivendo prima
+function startEdit(m) {
+  if (!editing) draft = $('text').value;
+  editing = m;
+  $('editing').hidden = false;
+  $('attach').hidden = true;
+  $('send').textContent = 'Salva';
+  $('text').value = m.text;
+  resize();
+  $('text').focus();
+}
+function stopEdit() {
+  if (!editing) return;
+  editing = null;
+  $('editing').hidden = true;
+  $('attach').hidden = false;
+  $('send').textContent = 'Invia';
+  $('text').value = draft;
+  draft = '';
+  resize();
+}
+$('edit-cancel').onclick = stopEdit;
+async function saveEdit(text) {
+  const target = editing;
+  if (text !== target.text) replaceMessage(await session.edit(target, text));
+  if (editing?.id === target.id) stopEdit(); // l'oggetto può essere già stato sostituito dall'evento in tempo reale
+}
+function replaceMessage(m) {
+  const index = messages.findIndex((x) => x.id === m.id);
+  if (index < 0 || messages[index].revision > m.revision) return;
+  messages[index] = m;
+  if (editing?.id === m.id) editing = m;
+  render(true);
 }
 
 function render(keepPosition) {
@@ -134,7 +238,7 @@ function render(keepPosition) {
     lastDay = label;
     // Riusa i nodi già presenti: così video e audio in riproduzione non si interrompono.
     m.node ||= bubble(m);
-    m.node.lastChild.textContent = footer(m);
+    m.node.lastChild.replaceChildren(...footer(m));
     nodes.push(m.node);
   }
   for (const child of [...box.children]) if (!nodes.includes(child)) child.remove();
@@ -202,6 +306,7 @@ async function openFromHash() {
   renderChats();
   showError();
   clearMessages();
+  stopEdit();
   if (!chat) return;
   renderHeader();
   $('text').value = '';
@@ -232,6 +337,13 @@ $('composer').onsubmit = async (e) => {
   e.preventDefault();
   const body = $('text').value.trim();
   if (!body) return;
+  if (editing) {
+    showError();
+    $('send').disabled = true;
+    await saveEdit(body).catch(showError);
+    $('send').disabled = false;
+    return;
+  }
   const chat = current;
   $('text').value = '';
   resize();
@@ -244,6 +356,7 @@ $('composer').onsubmit = async (e) => {
   }
 };
 $('text').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') stopEdit();
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
 });
 function resize() {
@@ -260,7 +373,7 @@ $('file').onchange = async () => {
 };
 let sending = false;
 async function sendFiles(files) {
-  if (!files.length || !current || sending) return;
+  if (!files.length || !current || sending || editing) return;
   sending = true;
   const chat = current;
   showError();
@@ -410,6 +523,21 @@ events.addEventListener('message', (e) => {
   refresh().then(async () => {
     if (chatOf(raw.conversationId)) addMessage(await session.decrypt(raw));
   }).catch(() => {});
+});
+// Se la chat si sta caricando, l'elenco in arrivo potrebbe essere già vecchio: lo richiede di nuovo.
+const reloadIfLoading = () => { if (arrived) loadMessages().catch(() => {}); };
+events.addEventListener('edited', (e) => {
+  const raw = JSON.parse(e.data);
+  refresh().then(async () => {
+    if (raw.conversationId !== current) return;
+    replaceMessage(await session.decrypt(raw));
+    reloadIfLoading();
+  }).catch(() => {});
+});
+events.addEventListener('deleted', (e) => {
+  const { conversationId, id } = JSON.parse(e.data);
+  if (conversationId === current) { dropMessage(id); reloadIfLoading(); }
+  refresh();
 });
 events.addEventListener('conversations', refresh);
 events.addEventListener('friends', refresh);

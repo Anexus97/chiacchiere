@@ -30,7 +30,7 @@ const VISIBLE = `m.conversation_id = me.conversation_id
   AND (m.owner_id = me.user_id OR (m.owner_id IS NULL AND m.epoch >= me.joined_epoch))`;
 const MESSAGE = `m.id, m.uid, m.conversation_id AS "conversationId", m.sender_id AS "senderId", m.epoch, m.ciphertext,
   m.media_key IS NOT NULL AS "hasFile", m.media_size::float8 AS "fileSize", m.created_at AS "createdAt",
-  m.owner_id IS NOT NULL AS imported,
+  m.edited_at AS "editedAt", m.owner_id IS NOT NULL AS imported,
   CASE WHEN m.ciphertext IS NULL THEN json_build_object('body', m.body, 'mediaName', m.media_name, 'mediaType', m.media_type) END AS legacy`;
 
 async function membership(q, conversationId, userId, lock = '') {
@@ -256,6 +256,10 @@ router.post('/conversations/:id/rekey', limitArchive, async (req, res) => {
 
 router.get('/conversations/:id/messages', async (req, res) => {
   const before = req.query.before ? id(req.query.before) : null;
+  // Se il messaggio di riferimento è stato eliminato, meglio un errore che un elenco incompleto.
+  if (before && !(await query('SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2', [before, req.chat.id])).length) {
+    fail(409, 'La chat è cambiata nel frattempo, riprova.');
+  }
   const size = req.query.limit ? Math.min(id(req.query.limit), 500) : 50;
   const rows = await query(
     `SELECT ${MESSAGE} FROM conversation_members me JOIN messages m ON ${VISIBLE}
@@ -289,6 +293,48 @@ router.post('/conversations/:id/messages', limitMessages, async (req, res) => {
   });
   notify(await memberIds(query, req.chat.id), 'message', message);
   res.status(201).json(message);
+});
+
+// Chi può vedere un messaggio condiviso: i membri che ne hanno la chiave.
+const audience = async (q, conversationId, epoch) => (await q(
+  'SELECT user_id FROM conversation_members WHERE conversation_id = $1 AND joined_epoch <= $2', [conversationId, epoch])).map((r) => r.user_id);
+
+// Modifica del testo di un proprio messaggio. Resta la chiave originale: lo leggono le stesse persone di prima.
+router.patch('/messages/:message', limitMessages, async (req, res) => {
+  const messageId = id(req.params.message);
+  const values = [base64(req.body?.ciphertext, ...CIPHERTEXT), id(req.body.epoch)];
+  const { message, users } = await transaction(async (q) => {
+    const [old] = await q(
+      `SELECT * FROM messages WHERE id = $1 AND sender_id = $2 AND owner_id IS NULL AND ciphertext IS NOT NULL FOR UPDATE`,
+      [messageId, req.user.id]);
+    if (!old) fail(404, 'Messaggio non trovato o non modificabile.');
+    await membership(q, old.conversation_id, req.user.id);
+    if (old.media_key) fail(400, 'Si possono modificare solo i messaggi di testo.');
+    if (old.epoch !== values[1]) fail(400, 'Richiesta non valida.');
+    const [row] = await q(
+      `UPDATE messages AS m SET ciphertext = $2, edited_at = now() WHERE id = $1 RETURNING ${MESSAGE}`, [messageId, values[0]]);
+    return { message: row, users: await audience(q, old.conversation_id, old.epoch) };
+  });
+  notify(users, 'edited', message);
+  res.json(message);
+});
+
+// Elimina per tutti un proprio messaggio, oppure uno importato (visibile solo a chi lo elimina).
+router.delete('/messages/:message', limitMessages, async (req, res) => {
+  const messageId = id(req.params.message);
+  const { row, users } = await transaction(async (q) => {
+    const [old] = await q(
+      `SELECT conversation_id FROM messages WHERE id = $1 AND (owner_id = $2 OR (owner_id IS NULL AND sender_id = $2))`,
+      [messageId, req.user.id]);
+    if (!old) fail(404, 'Messaggio non trovato.');
+    await membership(q, old.conversation_id, req.user.id);
+    const [row] = await q('DELETE FROM messages WHERE id = $1 RETURNING conversation_id, media_key, owner_id, epoch', [messageId]);
+    if (!row) fail(404, 'Messaggio non trovato.');
+    return { row, users: row.owner_id ? [row.owner_id] : await audience(q, row.conversation_id, row.epoch) };
+  });
+  if (row.media_key) await deleteMedia([row.media_key]);
+  notify(users, 'deleted', { conversationId: row.conversation_id, id: messageId });
+  res.json({ ok: true });
 });
 
 router.post('/conversations/:id/read', async (req, res) => {

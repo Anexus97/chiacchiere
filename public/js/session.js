@@ -37,13 +37,20 @@ export class ChatSession {
     return check;
   }
 
+  // Una chiave senza mittente (account eliminato) va bene per leggere, mai per scrivere.
+  requireKnownKey(chat, epoch) {
+    if (chat.keys.find((k) => k.epoch === epoch)?.senderId === null) {
+      throw problem('La chiave di questa chat è stata creata da un account eliminato: operazione non possibile.');
+    }
+  }
+
   chatKey(chat, epoch) {
     const id = `${chat.id}|${epoch}`;
     if (!this.keys.has(id)) {
       const load = async () => {
         const entry = chat.keys.find((k) => k.epoch === epoch);
         if (!entry) throw problem('Chiave non disponibile.');
-        // Mittente assente: ha eliminato l'account. Va bene per leggere, mai per scrivere (vedi withKey).
+        // Mittente assente: ha eliminato l'account (vedi requireKnownKey).
         if (entry.senderId !== null) await this.trust(entry.senderId, entry.senderKey);
         return importAes(await unwrapChatKey(entry.wrapped, {
           privateKey: this.privateKey, from: entry.senderKey, to: this.me.publicKey, chat: chat.id, epoch,
@@ -86,9 +93,7 @@ export class ChatSession {
     for (let attempt = 0; ; attempt++) {
       await this.rekey(chatId);
       const chat = this.find(chatId);
-      if (chat.keys.find((k) => k.epoch === chat.epoch)?.senderId === null) {
-        throw problem('Chiave della chat di origine sconosciuta: messaggio non inviato.');
-      }
+      this.requireKnownKey(chat, chat.epoch);
       try {
         return await fn(await this.chatKey(chat, chat.epoch), chat.epoch);
       } catch (err) {
@@ -131,7 +136,7 @@ export class ChatSession {
 
   async decrypt(m, chat = this.find(m.conversationId)) {
     const view = {
-      id: m.id, uid: m.uid, chatId: m.conversationId, senderId: m.senderId, createdAt: m.createdAt, imported: m.imported,
+      id: m.id, uid: m.uid, chatId: m.conversationId, senderId: m.senderId, createdAt: m.createdAt, imported: m.imported, epoch: m.epoch,
       mine: m.senderId === this.me.id, from: chat.members.find((x) => x.id === m.senderId)?.nickname || 'Ex membro', text: '',
     };
     if (m.legacy) {
@@ -145,7 +150,10 @@ export class ChatSession {
         ? await openJson(await this.personal, m.ciphertext, importedContext(m.conversationId, m.uid))
         : await openJson(await this.chatKey(chat, m.epoch), m.ciphertext, messageContext(m.conversationId, m.epoch, m.senderId, m.uid));
       view.text = String(data.text || '').slice(0, 4000);
-      if (m.imported) Object.assign(view, { mine: data.mine === true, from: String(data.from || '').slice(0, 60) });
+      // Il numero di modifiche è dentro i dati cifrati: il server non può nascondere che il testo è cambiato.
+      view.revision = Number.isInteger(data.rev) ? data.rev : 0;
+      view.edited = view.revision > 0 || Boolean(m.editedAt);
+      if (m.imported) Object.assign(view, { edited: data.edited === true, mine: data.mine === true, from: String(data.from || '').slice(0, 60) });
       if (m.hasFile && data.media) {
         view.media = { name: String(data.media.name).slice(0, 200), type: String(data.media.type), size: m.fileSize, key: data.media.key };
       }
@@ -189,6 +197,17 @@ export class ChatSession {
       const ciphertext = await sealJson(key, payload, messageContext(chatId, epoch, this.me.id, uid));
       return this.decrypt(await this.api(`/conversations/${chatId}/messages`, { method: 'POST', body: { uid, epoch, ciphertext, file } }));
     });
+  }
+
+  async edit(view, text) {
+    const chat = this.find(view.chatId);
+    this.requireKnownKey(chat, view.epoch);
+    const ciphertext = await sealJson(await this.chatKey(chat, view.epoch), { text, rev: view.revision + 1 },
+      messageContext(chat.id, view.epoch, this.me.id, view.uid));
+    return this.decrypt(await this.api(`/messages/${view.id}`, { method: 'PATCH', body: { epoch: view.epoch, ciphertext } }));
+  }
+  remove(view) {
+    return this.api(`/messages/${view.id}`, { method: 'DELETE' });
   }
 
   /* ---------- Gruppi ---------- */

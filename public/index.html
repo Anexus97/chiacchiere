@@ -25,15 +25,17 @@
       <p id="warning" class="warning" role="status" hidden></p>
       <div id="messages" class="messages" tabindex="0" aria-label="Messaggi"></div>
       <p id="error" class="error" role="alert"></p>
+      <p id="editing" class="editing" hidden><span>Stai modificando un messaggio</span> <button type="button" id="edit-cancel" class="quiet">Annulla</button></p>
       <form method="dialog" id="composer">
         <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*" multiple hidden>
         <button type="button" id="attach" class="quiet" title="Invia foto, video o audio">Foto</button>
         <textarea id="text" rows="1" maxlength="4000" placeholder="Scrivi un messaggio" aria-label="Messaggio"></textarea>
-        <button class="primary">Invia</button>
+        <button class="primary" id="send">Invia</button>
       </form>
     </div>
   </section>
 </main>
+<div id="menu" class="menu" role="menu" popover></div>
 <dialog id="group" aria-labelledby="group-title">
   <form method="dialog" id="group-form">
     <h2 id="group-title">Nuovo gruppo</h2>
