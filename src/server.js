@@ -1,14 +1,22 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { pool, query, transaction, migrate } from './db.js';
 import { hashPassword, verifyPassword, newToken, hashToken } from './security.js';
 import { rateLimiter, normalizeIp } from './limits.js';
+import { openZip, ZipError, MAX_ZIP_BYTES } from './zip.js';
+import { exportZip, exportSize, readManifest, importChats } from './archive.js';
 import { MEDIA_DIR, detectType, saveMedia, deleteMedia } from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 25);
 const MAX_STORAGE_MB = Number(process.env.MAX_STORAGE_MB || 1000);
+const MAX_IMPORT_MB = MAX_STORAGE_MB + 100;
+const MAX_IMPORTS = 3; // importazioni simultanee in totale
+const TMP_DIR = path.join(MEDIA_DIR, '.tmp');
 const MAX_FAILURES = 3;
 const MAX_STREAMS = 10; // connessioni in tempo reale per utente
 const MAX_UPLOADS = 10; // caricamenti simultanei in totale
@@ -42,6 +50,8 @@ const limitLogin = limit(rateLimiter(30, 5), byIp);
 const limitRequests = limit(rateLimiter(600, 1), byUser);
 const limitMessages = limit(rateLimiter(120, 1), byUser);
 const limitFriends = limit(rateLimiter(60, 60), byUser);
+const limitExport = limit(rateLimiter(30, 60), byUser);
+const limitImport = limit(rateLimiter(20, 60), byUser);
 const limitPassword = limit(rateLimiter(10, 15), byUser);
 
 /* ---------- Validazione ---------- */
@@ -280,7 +290,7 @@ api.get('/me', (req, res) => {
   const u = req.user;
   res.json({
     id: u.id, email: u.email, nickname: u.nickname, isAdmin: u.is_admin,
-    textSize: u.text_size, chatBackground: u.chat_background, maxUploadMb: MAX_UPLOAD_MB,
+    textSize: u.text_size, chatBackground: u.chat_background, maxUploadMb: MAX_UPLOAD_MB, maxImportMb: MAX_IMPORT_MB,
   });
 });
 
@@ -334,7 +344,7 @@ api.get('/me/storage', async (req, res) => {
        coalesce(sum(m.media_size) FILTER (WHERE m.recipient_id = $1), 0)::float8 AS "mediaReceived"
      FROM messages m
      JOIN users u ON u.id = CASE WHEN m.sender_id = $1 THEN m.recipient_id ELSE m.sender_id END
-     WHERE $1 IN (m.sender_id, m.recipient_id)
+     WHERE $1 IN (m.sender_id, m.recipient_id) AND (m.owner_id IS NULL OR m.owner_id = $1)
      GROUP BY u.id ORDER BY sum(octet_length(m.body) + m.media_size) DESC`, [req.user.id]));
 });
 
@@ -410,9 +420,10 @@ api.delete('/friends/:id', async (req, res) => {
 /* ---------- Chat ---------- */
 
 const MESSAGE = `id, sender_id AS "senderId", recipient_id AS "recipientId", body,
-  media_name AS "mediaName", media_type AS "mediaType", created_at AS "createdAt", read_at AS "readAt"`;
+  media_name AS "mediaName", media_type AS "mediaType", created_at AS "createdAt", read_at AS "readAt", owner_id IS NOT NULL AS imported`;
 const PAIR = `least(sender_id, recipient_id) = least($1::int, $2::int)
-  AND greatest(sender_id, recipient_id) = greatest($1::int, $2::int)`;
+  AND greatest(sender_id, recipient_id) = greatest($1::int, $2::int)
+  AND (owner_id IS NULL OR owner_id = $1)`; // $1 deve essere l'utente della sessione
 
 api.get('/chats', async (req, res) => {
   res.json(await query(
@@ -421,22 +432,25 @@ api.get('/chats', async (req, res) => {
        (SELECT count(*)::int FROM messages m
         WHERE least(m.sender_id, m.recipient_id) = least(u.id, $1)
           AND greatest(m.sender_id, m.recipient_id) = greatest(u.id, $1)
-          AND m.recipient_id = $1 AND m.read_at IS NULL) AS unread
+          AND m.recipient_id = $1 AND m.read_at IS NULL AND m.owner_id IS NULL) AS unread
      FROM friendships f
      JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
      LEFT JOIN LATERAL (
        SELECT * FROM messages m
        WHERE least(m.sender_id, m.recipient_id) = least(u.id, $1)
          AND greatest(m.sender_id, m.recipient_id) = greatest(u.id, $1)
-       ORDER BY m.id DESC LIMIT 1) last ON true
+         AND (m.owner_id IS NULL OR m.owner_id = $1)
+       ORDER BY m.created_at DESC, m.id DESC LIMIT 1) last ON true
      WHERE f.accepted AND $1 IN (f.requester_id, f.addressee_id)
-     ORDER BY last.id DESC NULLS LAST, lower(u.nickname)`, [req.user.id]));
+     ORDER BY last.created_at DESC NULLS LAST, lower(u.nickname)`, [req.user.id]));
 });
 
 api.get('/chats/:id/messages', requireFriend, async (req, res) => {
-  const before = req.query.before ? id(req.query.before) : 2147483647;
+  const before = req.query.before ? id(req.query.before) : null;
   const rows = await query(
-    `SELECT ${MESSAGE} FROM messages WHERE ${PAIR} AND id < $3 ORDER BY id DESC LIMIT $4`,
+    `SELECT ${MESSAGE} FROM messages WHERE ${PAIR}
+       AND ($3::int IS NULL OR (created_at, id) < (SELECT c.created_at, c.id FROM messages c WHERE c.id = $3))
+     ORDER BY created_at DESC, id DESC LIMIT $4`,
     [req.user.id, req.friendId, before, PAGE_SIZE + 1]);
   res.json({ messages: rows.slice(0, PAGE_SIZE).reverse(), more: rows.length > PAGE_SIZE });
 });
@@ -465,9 +479,15 @@ api.post('/chats/:id/messages', limitMessages, requireFriend, async (req, res) =
 // Prima di ricevere il file: limita la memoria usata e lo spazio su disco.
 const uploads = new Map(); // id utente -> caricamenti in corso
 let uploadsTotal = 0;
-async function uploadSlot(req, res, next) {
+// File inviati più tutto ciò che si è importato.
+async function usedSpace(userId) {
   const [{ used }] = await query(
-    'SELECT coalesce(sum(media_size), 0)::float8 AS used FROM messages WHERE sender_id = $1', [req.user.id]);
+    `SELECT coalesce(sum(CASE WHEN owner_id IS NULL THEN media_size ELSE media_size + octet_length(body) END), 0)::float8 AS used
+     FROM messages WHERE owner_id = $1 OR (sender_id = $1 AND owner_id IS NULL)`, [userId]);
+  return used;
+}
+async function uploadSlot(req, res, next) {
+  const used = await usedSpace(req.user.id);
   if (used + Number(req.get('Content-Length') || 0) > MAX_STORAGE_MB * 1024 * 1024) {
     fail(413, `Hai raggiunto il limite di ${MAX_STORAGE_MB} MB di file inviati.`);
   }
@@ -515,6 +535,7 @@ api.get('/media/:id', async (req, res) => {
   const [media] = await query(
     `SELECT media_key, media_type FROM messages m
      WHERE m.id = $1 AND $2 IN (m.sender_id, m.recipient_id) AND media_key IS NOT NULL
+       AND (m.owner_id IS NULL OR m.owner_id = $2)
        AND EXISTS (SELECT 1 FROM friendships f WHERE f.accepted
          AND least(f.requester_id, f.addressee_id) = least(m.sender_id, m.recipient_id)
          AND greatest(f.requester_id, f.addressee_id) = greatest(m.sender_id, m.recipient_id))`,
@@ -522,6 +543,112 @@ api.get('/media/:id', async (req, res) => {
   if (!media) fail(404, 'File non trovato.');
   res.set('Content-Type', media.media_type);
   res.sendFile(media.media_key, { root: MEDIA_DIR, cacheControl: false, headers: { 'Cache-Control': 'private, max-age=3600' } });
+});
+
+/* ---------- Esportazione e importazione ---------- */
+
+const listFriends = (userId) => query(
+  `SELECT u.id, u.nickname FROM friendships f
+   JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+   WHERE f.accepted AND $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.nickname)`, [userId]);
+
+async function sendExport(req, res, friends, label) {
+  const size = await exportSize(req.user.id, friends.map((f) => f.id));
+  if (size.tooBig || size.media + size.text * 3 > MAX_ZIP_BYTES) {
+    fail(413, 'Le chat sono troppo grandi per un solo file: esportale una alla volta.');
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  res.attachment(`chiacchiere-${label}-${day}.zip`);
+  try {
+    await pipeline(Readable.from(exportZip(req.user, friends), { objectMode: false }), res);
+  } catch (err) {
+    // Connessione già iniziata: si interrompe, così il browser segnala il download incompleto.
+    if (err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Esportazione interrotta:', err.message);
+    res.destroy();
+  }
+}
+
+api.get('/export', limitExport, async (req, res) => {
+  await sendExport(req, res, await listFriends(req.user.id), 'tutte');
+});
+api.get('/chats/:id/export', limitExport, requireFriend, async (req, res) => {
+  const friends = await listFriends(req.user.id);
+  const friend = friends.filter((f) => f.id === req.friendId);
+  await sendExport(req, res, friend, friend[0]?.nickname.replace(/[^\p{L}\p{N}_-]/gu, '_') || 'chat');
+});
+
+const importing = new Set();
+
+// Riceve lo ZIP su disco (non in memoria), lo passa a fn e lo elimina sempre.
+async function withUploadedZip(req, fn) {
+  const maxBytes = MAX_IMPORT_MB * 1024 * 1024;
+  const tooBig = () => new HttpError(413, `Il file supera il limite di ${MAX_IMPORT_MB} MB.`);
+  if (Number(req.get('Content-Length') || 0) > maxBytes) throw tooBig();
+  if (importing.has(req.user.id)) fail(429, 'Hai già un\'importazione in corso.');
+  if (importing.size >= MAX_IMPORTS) fail(429, 'Troppe importazioni in corso, riprova tra poco.');
+  importing.add(req.user.id);
+  const file = path.join(TMP_DIR, `${req.user.id}-${newToken()}.zip`);
+  let handle;
+  try {
+    let received = 0;
+    await pipeline(req, new Transform({
+      transform(chunk, _, done) {
+        received += chunk.length;
+        done(received > maxBytes ? tooBig() : null, chunk);
+      },
+    }), createWriteStream(file, { flags: 'wx', mode: 0o600 }));
+    handle = await fs.open(file, 'r');
+    return await fn(await openZip(handle));
+  } catch (err) {
+    if (err instanceof ZipError) fail(400, err.message);
+    throw err;
+  } finally {
+    await handle?.close();
+    await fs.rm(file, { force: true });
+    importing.delete(req.user.id);
+  }
+}
+
+async function runImport(req, zip, targets) {
+  const result = await importChats({
+    zip, userId: req.user.id, targets,
+    spaceLeft: MAX_STORAGE_MB * 1024 * 1024 - await usedSpace(req.user.id),
+    maxFileBytes: MAX_UPLOAD_MB * 1024 * 1024,
+  });
+  notify(req.user.id, 'imported');
+  return result;
+}
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+// Tutte le chat del file, abbinate agli amici attuali per nickname.
+api.post('/import', limitImport, async (req, res) => {
+  res.json(await withUploadedZip(req, async (zip) => {
+    const friends = await listFriends(req.user.id);
+    const targets = [];
+    const missing = [];
+    for (const { contact, messages } of await readManifest(zip)) {
+      const friend = friends.find((f) => sameName(f.nickname, contact));
+      if (friend) targets.push({ friendId: friend.id, messages });
+      else if (messages.length) missing.push(contact);
+    }
+    return { ...await runImport(req, zip, targets), missing };
+  }));
+});
+
+// Una sola chat, dentro quella indicata. Con ?force=1 accetta anche un nickname diverso.
+api.post('/chats/:id/import', limitImport, requireFriend, async (req, res) => {
+  res.json(await withUploadedZip(req, async (zip) => {
+    const friend = (await listFriends(req.user.id)).find((f) => f.id === req.friendId);
+    if (!friend) fail(403, 'Puoi importare solo chat con i tuoi amici.');
+    const chats = await readManifest(zip);
+    let chat = chats.find((c) => sameName(c.contact, friend.nickname));
+    if (!chat && chats.length === 1) {
+      if (req.query.force !== '1') fail(409, `Il file contiene la chat con ${chats[0].contact}, non con ${friend.nickname}.`);
+      [chat] = chats;
+    }
+    if (!chat) fail(400, `Il file non contiene la chat con ${friend.nickname}.`);
+    return runImport(req, zip, [{ friendId: friend.id, messages: chat.messages }]);
+  }));
 });
 
 /* ---------- Amministrazione ---------- */
@@ -596,7 +723,8 @@ app.use((err, req, res, next) => {
 
 /* ---------- Avvio ---------- */
 
-await fs.mkdir(MEDIA_DIR, { recursive: true });
+await fs.rm(TMP_DIR, { recursive: true, force: true }); // importazioni interrotte da un riavvio
+await fs.mkdir(TMP_DIR, { recursive: true });
 await migrate();
 const [{ n: admins }] = await query('SELECT count(*)::int AS n FROM users WHERE is_admin');
 if (!admins) {
@@ -606,6 +734,7 @@ if (!admins) {
   console.log('Amministratore iniziale creato.');
 }
 const server = app.listen(PORT, () => console.log(`In ascolto sulla porta ${PORT}`));
+server.requestTimeout = 30 * 60000; // file grandi su connessioni lente
 
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {

@@ -22,7 +22,8 @@ export async function transaction(fn) {
 }
 
 export async function migrate() {
-  await pool.query(`
+  await transaction((q) => q(`
+    SET LOCAL statement_timeout = 0;
     CREATE TABLE IF NOT EXISTS users (
       id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       email text NOT NULL UNIQUE,
@@ -74,7 +75,12 @@ export async function migrate() {
       created_at timestamptz NOT NULL DEFAULT now(),
       read_at timestamptz
     );
-    CREATE INDEX IF NOT EXISTS messages_pair
-      ON messages (least(sender_id, recipient_id), greatest(sender_id, recipient_id), id);
-  `);
+    -- owner_id: valorizzato solo nei messaggi importati, visibili al solo proprietario.
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS uid uuid NOT NULL DEFAULT gen_random_uuid();
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS owner_id integer REFERENCES users ON DELETE CASCADE;
+    CREATE INDEX IF NOT EXISTS messages_pair_time
+      ON messages (least(sender_id, recipient_id), greatest(sender_id, recipient_id), created_at, id);
+    CREATE INDEX IF NOT EXISTS messages_owner ON messages (owner_id) WHERE owner_id IS NOT NULL;
+    DROP INDEX IF EXISTS messages_pair;
+  `));
 }

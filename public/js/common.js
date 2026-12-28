@@ -20,10 +20,18 @@ export async function api(path, { method = 'GET', body, raw } = {}) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && location.pathname !== '/login') location.replace('/login');
   if (!res.ok) {
-    throw new Error(data.error || (res.status === 413
-      ? 'Il file è troppo grande per il server.' : `Il server non risponde correttamente (${res.status}).`));
+    throw Object.assign(new Error(data.error || (res.status === 413
+      ? 'Il file è troppo grande per il server o per il reverse proxy.'
+      : `Il server non risponde correttamente (${res.status}).`)), { status: res.status });
   }
   return data;
+}
+
+export function importSummary({ imported, skipped, missing = [] }) {
+  const parts = [`Messaggi importati: ${imported}.`];
+  if (skipped) parts.push(`Già presenti: ${skipped}.`);
+  if (missing.length) parts.push(`Chat non importate perché non siete amici: ${missing.join(', ')}.`);
+  return parts.join(' ');
 }
 
 export function applyBackground(node, background) {

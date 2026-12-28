@@ -1,4 +1,4 @@
-import { $, el, api, start, applyBackground } from './common.js';
+import { $, el, api, start, applyBackground, importSummary } from './common.js';
 
 const { me, events } = await start();
 applyBackground($('messages'), me.chatBackground);
@@ -47,7 +47,7 @@ function bubble(m) {
   }
   return el('div', { className: `bubble${mine ? ' mine' : ''}` }, media,
     m.body ? el('p', {}, m.body) : null,
-    el('small', {}, time.format(new Date(m.createdAt)) + (mine ? (m.readAt ? ' · Letto' : ' · Inviato') : '')));
+    el('small', {}, time.format(new Date(m.createdAt)) + (m.imported ? ' · Importato' : mine ? (m.readAt ? ' · Letto' : ' · Inviato') : '')));
 }
 
 function render(keepPosition) {
@@ -127,8 +127,10 @@ async function openFromHash() {
     else a.removeAttribute('aria-current');
   }
   showError();
+  $('notice').textContent = '';
   if (!chat) return;
   $('friend').textContent = chat.nickname;
+  $('export').href = `/api/chats/${chat.id}/export`;
   messages = [];
   $('messages').replaceChildren();
   $('text').value = '';
@@ -143,7 +145,7 @@ function addMessage(m) {
   if (other !== current || messages.some((x) => x.id === m.id)) return;
   const stay = !atBottom && m.senderId !== me.id;
   messages.push(m);
-  messages.sort((a, b) => a.id - b.id);
+  messages.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt) || a.id - b.id);
   if (stay) {
     const top = $('messages').scrollTop;
     render();
@@ -180,21 +182,70 @@ $('text').addEventListener('input', resize);
 
 $('attach').onclick = () => $('file').click();
 $('file').onchange = async () => {
-  const [file] = $('file').files;
+  const files = [...$('file').files];
   $('file').value = '';
-  if (!file) return;
+  await sendFiles(files);
+};
+
+let sending = false;
+async function sendFiles(files) {
+  if (!files.length || !current || sending) return;
+  sending = true;
+  const chat = current;
   showError();
-  if (file.size > me.maxUploadMb * 1024 * 1024) {
-    showError(new Error(`Il file supera il limite di ${me.maxUploadMb} MB.`));
-    return;
-  }
   $('attach').disabled = true;
-  $('attach').textContent = 'Invio…';
   try {
-    addMessage(await api(`/chats/${current}/media?name=${encodeURIComponent(file.name)}`, { method: 'POST', raw: file }));
+    for (const [i, file] of files.entries()) {
+      $('attach').textContent = files.length > 1 ? `Invio ${i + 1}/${files.length}…` : 'Invio…';
+      if (file.size > me.maxUploadMb * 1024 * 1024) throw new Error(`${file.name} supera il limite di ${me.maxUploadMb} MB.`);
+      addMessage(await api(`/chats/${chat}/media?name=${encodeURIComponent(file.name)}`, { method: 'POST', raw: file }));
+    }
   } catch (err) { showError(err); }
+  sending = false;
   $('attach').disabled = false;
-  $('attach').textContent = 'Allega';
+  $('attach').textContent = 'Foto';
+}
+
+// Incolla un'immagine copiata o trascinala nella conversazione.
+$('text').addEventListener('paste', (e) => {
+  const files = [...e.clipboardData.files];
+  if (files.length) { e.preventDefault(); sendFiles(files); }
+});
+addEventListener('dragover', (e) => {
+  if (!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();
+  $('conversation').classList.add('dropping');
+});
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('conversation').classList.remove('dropping'); });
+addEventListener('drop', (e) => {
+  if (!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();
+  $('conversation').classList.remove('dropping');
+  sendFiles([...e.dataTransfer.files]);
+});
+
+/* ---------- Importazione ---------- */
+
+$('import').onclick = () => $('import-file').click();
+$('import-file').onchange = async () => {
+  const [file] = $('import-file').files;
+  $('import-file').value = '';
+  if (!file) return;
+  const chat = current;
+  const send = (force) => api(`/chats/${chat}/import${force ? '?force=1' : ''}`, { method: 'POST', raw: file });
+  showError();
+  $('notice').textContent = '';
+  $('import').disabled = true;
+  try {
+    if (file.size > me.maxImportMb * 1024 * 1024) throw new Error(`Il file supera il limite di ${me.maxImportMb} MB.`);
+    let result;
+    try { result = await send(); } catch (err) {
+      if (err.status !== 409) throw err;
+      if (confirm(`${err.message} Vuoi importarla comunque in questa chat?`)) result = await send(true);
+    }
+    if (result && chat === current) $('notice').textContent = importSummary(result);
+  } catch (err) { showError(err); }
+  $('import').disabled = false;
 };
 
 /* ---------- Tempo reale ---------- */
@@ -202,6 +253,10 @@ $('file').onchange = async () => {
 const refresh = () => loadChats().catch(() => {});
 events.addEventListener('message', (e) => { addMessage(JSON.parse(e.data)); refresh(); });
 events.addEventListener('chats', refresh);
+events.addEventListener('imported', () => {
+  refresh();
+  if (current) loadMessages().catch(() => {});
+});
 events.addEventListener('read', (e) => {
   if (JSON.parse(e.data).by !== current) return;
   const now = new Date().toISOString();

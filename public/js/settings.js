@@ -1,4 +1,4 @@
-import { $, el, api, start, setStatus, applyBackground, formatBytes } from './common.js';
+import { $, el, api, start, setStatus, applyBackground, formatBytes, importSummary } from './common.js';
 
 const { me } = await start();
 const form = $('profile');
@@ -35,6 +35,22 @@ form.onsubmit = async (e) => {
   } catch (err) { setStatus(err.message, true); }
 };
 
+$('import').onclick = () => $('import-file').click();
+$('import-file').onchange = async () => {
+  const [file] = $('import-file').files;
+  $('import-file').value = '';
+  if (!file) return;
+  const show = (message, isError) => setStatus(message, isError, 'archive-status');
+  $('import').disabled = true;
+  show('Importazione in corso…');
+  try {
+    if (file.size > me.maxImportMb * 1024 * 1024) throw new Error(`Il file supera il limite di ${me.maxImportMb} MB.`);
+    show(importSummary(await api('/import', { method: 'POST', raw: file })));
+    await loadStorage();
+  } catch (err) { show(err.message, true); }
+  $('import').disabled = false;
+};
+
 $('password').onsubmit = async (e) => {
   e.preventDefault();
   const { currentPassword, newPassword, repeat } = Object.fromEntries(new FormData(e.target));
@@ -57,16 +73,19 @@ $('delete').onsubmit = async (e) => {
   } catch (err) { $('delete-error').textContent = err.message; }
 };
 
-const rows = await api('/me/storage');
-const sum = (key) => rows.reduce((total, r) => total + r[key], 0);
-const [text, sent, received] = [sum('text'), sum('mediaSent'), sum('mediaReceived')];
-$('totals').append(...[
-  ['Totale', text + sent + received], ['Messaggi di testo', text],
-  ['Multimediali inviati', sent], ['Multimediali ricevuti', received],
-].map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, formatBytes(value)))));
-if (rows.length) {
-  $('storage').append(
-    el('thead', {}, el('tr', {}, ...['Chat', 'Testo', 'Media inviati', 'Media ricevuti'].map((h) => el('th', { scope: 'col' }, h)))),
-    el('tbody', {}, ...rows.map((r) => el('tr', {}, el('td', {}, r.nickname),
-      ...[r.text, r.mediaSent, r.mediaReceived].map((n) => el('td', { className: 'number' }, formatBytes(n)))))));
+async function loadStorage() {
+  const rows = await api('/me/storage');
+  const sum = (key) => rows.reduce((total, r) => total + r[key], 0);
+  const [text, sent, received] = [sum('text'), sum('mediaSent'), sum('mediaReceived')];
+  $('totals').replaceChildren(...[
+    ['Totale', text + sent + received], ['Messaggi di testo', text],
+    ['Multimediali inviati', sent], ['Multimediali ricevuti', received],
+  ].map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, formatBytes(value)))));
+  if (rows.length) {
+    $('storage').replaceChildren(
+      el('thead', {}, el('tr', {}, ...['Chat', 'Testo', 'Media inviati', 'Media ricevuti'].map((h) => el('th', { scope: 'col' }, h)))),
+      el('tbody', {}, ...rows.map((r) => el('tr', {}, el('td', {}, r.nickname),
+        ...[r.text, r.mediaSent, r.mediaReceived].map((n) => el('td', { className: 'number' }, formatBytes(n)))))));
+  }
 }
+await loadStorage();

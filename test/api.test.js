@@ -2,6 +2,8 @@
 // Variabili: BASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD. Usare solo su un'istanza di prova.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { createZip } from '../src/zip.js';
 
 const BASE = process.env.BASE_URL || 'http://localhost:8080';
 const run = Date.now().toString(36);
@@ -311,6 +313,7 @@ test('ogni API riservata rifiuta chi non ha i permessi', async () => {
   const reserved = [['GET', '/me'], ['PATCH', '/me'], ['DELETE', '/me'], ['POST', '/me/password'], ['GET', '/me/storage'],
     ['GET', '/events'], ['GET', '/friends'], ['POST', '/friends'], ['POST', '/friends/1/accept'], ['DELETE', '/friends/1'],
     ['GET', '/chats'], ['GET', '/chats/1/messages'], ['POST', '/chats/1/messages'], ['POST', '/chats/1/media'],
+    ['GET', '/export'], ['POST', '/import'], ['GET', '/chats/1/export'], ['POST', '/chats/1/import'],
     ['POST', '/chats/1/read'], ['GET', '/media/1'], ['POST', '/logout']];
   const adminOnly = [['GET', '/admin/users'], ['POST', '/admin/users'], ['POST', '/admin/users/1/unlock'],
     ['POST', '/admin/users/1/password'], ['DELETE', '/admin/users/1'], ['GET', '/ADMIN/users'], ['GET', '/admin//users']];
@@ -336,4 +339,106 @@ test('caricamenti e connessioni simultanee sono limitati e poi si liberano', asy
   for (let i = 0; i < 10; i++) assert.equal((await open()).status, 200);
   assert.equal((await open()).status, 429);
   abort.abort();
+});
+
+async function zipOf(files) {
+  const parts = [];
+  for await (const part of createZip(files)) parts.push(part);
+  return Buffer.concat(parts);
+}
+const manifest = (contact, messages) => ({
+  name: 'chiacchiere.json',
+  data: Buffer.from(JSON.stringify({ format: 'chiacchiere', version: 1, chats: [{ contact, messages }] })),
+});
+const uid = () => crypto.randomUUID();
+
+test('esporta e importa: nessun duplicato, ripristino completo, visibile solo a chi importa', async () => {
+  const a = await register('exp');
+  let b = await register('amico');
+  await befriend(a, b, 'amico');
+  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'primo è' });
+  await b.ok('POST', `/api/chats/${a.id}/media?name=foto.png`, PNG);
+  await b.ok('POST', `/api/chats/${a.id}/messages`, { body: 'terzo' });
+  const one = await a.call('GET', `/api/chats/${b.id}/export`);
+  const all = await a.call('GET', '/api/export');
+  assert.match(one.headers.get('content-disposition'), /attachment.*\.zip/);
+  assert.equal((await (await register('estraneo')).call('GET', `/api/chats/${b.id}/export`)).status, 403);
+  assert.deepEqual(await a.ok('POST', `/api/chats/${b.id}/import`, one.data), { imported: 0, skipped: 3 });
+
+  // L'amico elimina l'account (e con esso la chat), poi torna con lo stesso nickname.
+  await b.ok('DELETE', '/api/me', { password: PASSWORD });
+  assert.deepEqual(await a.ok('POST', '/api/import', all.data), { imported: 0, skipped: 0, missing: [nick('amico')] });
+  b = await register('amico');
+  await befriend(a, b, 'amico');
+  assert.deepEqual(await a.ok('POST', '/api/import', all.data), { imported: 3, skipped: 0, missing: [] });
+  assert.deepEqual(await a.ok('POST', `/api/chats/${b.id}/import`, one.data), { imported: 0, skipped: 3 });
+  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'nuovo' });
+
+  const { messages } = await a.ok('GET', `/api/chats/${b.id}/messages`);
+  assert.deepEqual(messages.map((m) => [m.body, m.senderId === a.id, m.imported]),
+    [['primo è', true, true], ['', false, true], ['terzo', false, true], ['nuovo', true, false]]);
+  assert.deepEqual((await a.call('GET', `/api/media/${messages[1].id}`)).data, PNG);
+  assert.equal((await b.call('GET', `/api/media/${messages[1].id}`)).status, 404);
+  assert.deepEqual((await b.ok('GET', `/api/chats/${a.id}/messages`)).messages.map((m) => m.body), ['nuovo']);
+  assert.equal((await b.ok('GET', '/api/chats'))[0].lastBody, 'nuovo');
+  const again = await a.call('GET', `/api/chats/${b.id}/export`);
+  assert.ok(again.data.includes('primo è') && again.data.includes(PNG));
+  assert.ok(!(await b.call('GET', `/api/chats/${a.id}/export`)).data.includes('primo è'));
+});
+
+test('import: ordine e paginazione seguono la data', async () => {
+  const [a, b] = [await register('pag'), await register('pagb')];
+  await befriend(a, b, 'pagb');
+  await a.ok('POST', `/api/chats/${b.id}/messages`, { body: 'oggi' });
+  const old = Array.from({ length: 120 }, (_, i) => ({
+    uid: uid(), mine: i % 2 === 0, body: `m${i}`, createdAt: new Date(Date.UTC(2020, 0, 1, 0, Math.floor(i / 2))).toISOString(),
+  }));
+  await a.ok('POST', `/api/chats/${b.id}/import`, await zipOf([manifest(nick('pagb'), old)]));
+  let all = [];
+  for (let more = true, before = ''; more;) {
+    const page = await a.ok('GET', `/api/chats/${b.id}/messages${before}`);
+    all = [...page.messages, ...all];
+    more = page.more;
+    before = `?before=${all[0].id}`;
+  }
+  assert.deepEqual(all.map((m) => m.body), [...old.map((m) => m.body), 'oggi']);
+});
+
+test('import: file ostili o rovinati rifiutati senza lasciare tracce', async () => {
+  const [a, b] = [await register('ost'), await register('ostb')];
+  await befriend(a, b, 'ostb');
+  const send = (data, extra = '') => a.call('POST', `/api/chats/${b.id}/import${extra}`, data);
+  const good = { uid: uid(), mine: true, body: 'ok', createdAt: '2024-01-01T10:00:00.000Z' };
+  const name = nick('ostb');
+  const valid = await zipOf([manifest(name, [good])]);
+  const compressed = Buffer.from(valid);
+  compressed.writeUInt16LE(8, valid.lastIndexOf('PK\x01\x02') + 10);
+  const corrupt = Buffer.from(valid);
+  corrupt[60] ^= 1;
+  const html = { name: 'media/x', data: Buffer.from('<script>alert(1)</script>') };
+  const cases = {
+    vuoto: Buffer.from('x'), 'non zip': Buffer.alloc(5000, 65), troncato: valid.subarray(0, valid.length - 30), compressed, corrupt,
+    'senza indice': await zipOf([html]),
+    'json errato': await zipOf([{ name: 'chiacchiere.json', data: Buffer.from('{') }]),
+    'json null': await zipOf([{ name: 'chiacchiere.json', data: Buffer.from('null') }]),
+    'messaggio null': await zipOf([manifest(name, [good, null])]),
+    'uid sql': await zipOf([manifest(name, [good, { ...good, uid: "'; DROP TABLE users" }])]),
+    'data errata': await zipOf([manifest(name, [good, { ...good, uid: uid(), createdAt: 'ieri' }])]),
+    'testo enorme': await zipOf([manifest(name, [good, { ...good, uid: uid(), body: 'x'.repeat(4001) }])]),
+    'html come foto': await zipOf([html, manifest(name, [good, { ...good, uid: uid(), media: { name: 'x', file: 'media/x' } }])]),
+  };
+  for (const [label, data] of Object.entries(cases)) assert.equal((await send(data)).status, 400, label);
+  assert.deepEqual((await a.ok('GET', `/api/chats/${b.id}/messages`)).messages, [], 'tutto o niente');
+
+  // Un percorso nel file non viene mai cercato sul disco del server.
+  const path = await zipOf([manifest(name, [{ ...good, uid: uid(), body: '', media: { name: 'p', file: '../../etc/passwd' } }])]);
+  assert.equal((await send(path)).status, 200);
+  const { messages } = await a.ok('GET', `/api/chats/${b.id}/messages`);
+  assert.deepEqual([messages[0].body, messages[0].mediaType], ['[File non disponibile: p]', null]);
+
+  const other = await zipOf([manifest('Qualcun altro', [good])]);
+  assert.equal((await send(other)).status, 409);
+  assert.equal((await send(other, '?force=1')).status, 200);
+  assert.equal((await new Client().call('POST', '/api/import', valid)).status, 401);
+  assert.equal((await (await register('ostc')).call('POST', `/api/chats/${b.id}/import`, valid)).status, 403);
 });

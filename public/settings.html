@@ -33,6 +33,15 @@
     <dl id="totals" class="totals"></dl>
     <div class="scroll"><table id="storage"></table></div>
   </section>
+  <section class="card">
+    <h2>Esporta e importa le chat</h2>
+    <p>L'esportazione crea un file ZIP con messaggi, foto e altri file. Non è protetto da password: conservalo in un posto sicuro.</p>
+    <p class="muted">I messaggi importati li vedi solo tu. Quelli già presenti non vengono duplicati e le chat vengono abbinate ai tuoi amici in base al nickname. Per una sola chat usa i pulsanti in alto nella conversazione.</p>
+    <p id="archive-status" role="status"></p>
+    <div class="actions"><a class="button" href="/api/export" download>Esporta tutte le chat</a>
+      <button id="import">Importa chat</button></div>
+    <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+  </section>
   <form id="password" class="card">
     <h2>Cambia password</h2>
     <label>Password attuale <input name="currentPassword" type="password" autocomplete="current-password" required maxlength="200"></label>

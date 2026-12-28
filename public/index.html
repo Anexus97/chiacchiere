@@ -18,12 +18,17 @@
   <section class="conversation" aria-label="Conversazione">
     <p class="placeholder" id="placeholder">Scegli una chat per iniziare.</p>
     <div id="conversation" class="conversation-inner" hidden>
-      <header><button id="back" class="quiet" aria-label="Torna alle chat">←</button><h2 id="friend"></h2></header>
+      <header><button id="back" class="quiet" aria-label="Torna alle chat">←</button><h2 id="friend"></h2>
+        <a id="export" class="button quiet" download>Esporta</a>
+        <button id="import" class="quiet">Importa</button>
+        <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+      </header>
+      <p id="notice" class="success" role="status"></p>
       <div id="messages" class="messages" tabindex="0" aria-label="Messaggi"></div>
       <p id="error" class="error" role="alert"></p>
       <form id="composer">
-        <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*" hidden>
-        <button type="button" id="attach" class="quiet">Allega</button>
+        <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*" multiple hidden>
+        <button type="button" id="attach" title="Invia foto, video o audio">Foto</button>
         <textarea id="text" rows="1" maxlength="4000" placeholder="Scrivi un messaggio" aria-label="Messaggio"></textarea>
         <button class="primary">Invia</button>
       </form>

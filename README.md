@@ -4,7 +4,8 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 
 - Registrazione e login con email (non verificata, serve solo come identificativo)
 - Chat in tempo reale, visibili solo tra utenti che hanno accettato l'amicizia
-- Invio di immagini, video e audio
+- Invio di immagini, video e audio, anche incollati o trascinati nella chat
+- Esportazione e importazione delle chat, singole o tutte insieme
 - Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
 - Spazio occupato, con i file multimediali inviati e ricevuti separati dal testo
 - Blocco dell'utente per 1 ora dopo 3 login falliti dallo stesso IP
@@ -69,7 +70,7 @@ Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
 | `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta |
 | `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
 | `MAX_UPLOAD_MB` | `25` | Dimensione massima di ogni file |
-| `MAX_STORAGE_MB` | `1000` | Spazio massimo per i file inviati da ogni utente |
+| `MAX_STORAGE_MB` | `1000` | Spazio massimo per ogni utente: file inviati e chat importate |
 
 Dopo una modifica esegui `docker compose up -d`. Due eccezioni:
 
@@ -91,7 +92,7 @@ L'app parla solo HTTP: il certificato lo gestisce il tuo reverse proxy, che deve
 
 1. inviare `X-Forwarded-For`, altrimenti tutti gli utenti sembrano avere lo stesso IP;
 2. inviare `X-Forwarded-Proto`, così il cookie di accesso viene marcato come sicuro;
-3. accettare file di almeno `MAX_UPLOAD_MB`;
+3. accettare file di almeno `MAX_STORAGE_MB` + 100 MB, necessari per importare le chat (per le sole foto basta `MAX_UPLOAD_MB`);
 4. non chiudere le connessioni inattive prima di 30 secondi, per i messaggi in tempo reale.
 
 Esempio per nginx:
@@ -105,7 +106,7 @@ location / {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_read_timeout 1h;
-    client_max_body_size 30m;
+    client_max_body_size 1100m;
 }
 ```
 
@@ -115,9 +116,25 @@ location / {
 
 **Blocco del login.** Tre password errate per lo stesso utente, dallo stesso IP e nell'arco di un'ora, bloccano quell'utente per un'ora da qualsiasi IP, anche con la password corretta. Un login riuscito azzera il conteggio di quell'IP. Le sessioni già aperte restano attive. Di conseguenza, chi conosce l'email di un utente può bloccarne l'accesso di proposito: l'amministratore può sbloccarlo subito.
 
-**Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
+**Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 30 esportazioni e 20 importazioni all'ora, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 
 **Amicizie.** Si inviano richieste per email o nickname esatti. Rimuovendo un amico la chat sparisce per entrambi, ma torna con tutti i messaggi se l'amicizia viene ristabilita.
+
+**Esportazione e importazione.** Ogni utente può esportare una chat (dalla conversazione) o tutte (dalle Impostazioni) in un file ZIP che contiene:
+
+- `chiacchiere.json`, usato per l'importazione;
+- `media/`, con i file inviati e ricevuti;
+- `leggibili/`, con le chat in formato testo.
+
+Lo ZIP non è cifrato. All'importazione:
+
+- i messaggi importati sono visibili solo a chi li importa e portano l'etichetta "Importato": chi modifica il file non può quindi mettere parole in bocca agli altri nelle loro chat;
+- i messaggi già presenti non vengono duplicati;
+- le chat vengono abbinate agli amici attuali in base al nickname, quindi l'amicizia deve già esistere;
+- il file va usato così com'è, senza ricomprimerlo;
+- se qualcosa non è valido, non viene importato nulla.
+
+Questa funzione serve ai singoli utenti e non sostituisce il backup del server.
 
 **Eliminazione.** Un utente può eliminare solo il proprio account, confermando la password. Vengono cancellate anche tutte le sue chat e i file, pure per gli altri partecipanti. L'ultimo amministratore non può essere eliminato.
 
