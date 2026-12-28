@@ -39,9 +39,9 @@ export function formatBytes(n) {
   return `${n.toLocaleString('it-IT', { maximumFractionDigits: i ? 1 : 0 })} ${units[i]}`;
 }
 
-export function setStatus(message, isError = false) {
-  $('status').textContent = message;
-  $('status').className = isError ? 'error' : 'success';
+export function setStatus(message, isError = false, target = 'status') {
+  $(target).textContent = message;
+  $(target).className = isError ? 'error' : 'success';
 }
 
 export async function start() {

@@ -22,6 +22,15 @@
     <label class="inline"><input type="checkbox" name="isAdmin"> Amministratore</label>
     <button class="primary">Crea utente</button>
   </form>
+  <dialog id="reset" aria-labelledby="reset-title">
+    <form id="reset-form">
+      <h2 id="reset-title"></h2>
+      <p class="muted">L'utente verrà sbloccato e disconnesso da tutti i dispositivi. Comunicagli la nuova password e chiedigli di cambiarla dalle Impostazioni.</p>
+      <label>Nuova password (almeno 8 caratteri) <input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>
+      <p id="reset-error" class="error" role="alert"></p>
+      <div class="actions"><button class="primary">Reimposta</button><button type="button" id="reset-cancel">Annulla</button></div>
+    </form>
+  </dialog>
 </main>
 </body>
 </html>

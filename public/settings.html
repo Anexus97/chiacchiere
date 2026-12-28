@@ -33,6 +33,14 @@
     <dl id="totals" class="totals"></dl>
     <div class="scroll"><table id="storage"></table></div>
   </section>
+  <form id="password" class="card">
+    <h2>Cambia password</h2>
+    <label>Password attuale <input name="currentPassword" type="password" autocomplete="current-password" required maxlength="200"></label>
+    <label>Nuova password (almeno 8 caratteri) <input name="newPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="200"></label>
+    <label>Ripeti la nuova password <input name="repeat" type="password" autocomplete="new-password" required maxlength="200"></label>
+    <p id="password-status" role="status"></p>
+    <button class="primary">Cambia password</button>
+  </form>
   <form id="delete" class="card danger-zone">
     <h2>Elimina il tuo account</h2>
     <p>Verranno eliminati per sempre il tuo profilo, le tue amicizie e tutte le tue chat con i relativi file, anche per gli altri partecipanti.</p>

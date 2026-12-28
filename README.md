@@ -9,7 +9,8 @@ Applicazione web di messaggistica privata, pronta per Docker. Un solo `docker co
 - Spazio occupato, con i file multimediali inviati e ricevuti separati dal testo
 - Blocco dell'utente per 1 ora dopo 3 login falliti dallo stesso IP
 - Eliminazione del proprio account
-- Pagina amministrativa per creare, sbloccare ed eliminare utenti
+- Cambio della propria password
+- Pagina amministrativa per creare, sbloccare ed eliminare utenti e reimpostarne la password
 
 ## Avvio rapido
 
@@ -111,7 +112,7 @@ location / {
 
 **Riservatezza.** Le password sono salvate solo come hash (scrypt). I messaggi **non** sono cifrati end-to-end: chi gestisce il server può leggerli nel database. La pagina amministrativa non li mostra.
 
-**Password dimenticata.** Non esiste ancora il recupero né il cambio password.
+**Password.** Ogni utente può cambiare la propria dalle Impostazioni, indicando quella attuale: gli altri dispositivi vengono disconnessi. Chi la dimentica deve rivolgersi all'amministratore, che dalla pagina Admin ne imposta una nuova: l'utente viene sbloccato e disconnesso ovunque. Conviene avere almeno due amministratori, perché nessun altro può reimpostare la password dell'unico amministratore.
 
 ## Operazioni comuni
 

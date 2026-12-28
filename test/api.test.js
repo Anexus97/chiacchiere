@@ -224,3 +224,34 @@ test('il logout chiude la sessione', async () => {
   c.cookie = old;
   assert.equal((await c.call('GET', '/api/me')).status, 401);
 });
+
+test('cambio password: serve quella attuale e chiude le altre sessioni', async () => {
+  const c = await register('ugo');
+  const other = new Client();
+  assert.equal((await login(other, 'ugo')).status, 200);
+  const change = (currentPassword, newPassword) => c.call('POST', '/api/me/password', { currentPassword, newPassword });
+  assert.equal((await change('errata', 'nuova-password')).status, 403);
+  assert.equal((await change(PASSWORD, 'corta')).status, 400);
+  assert.equal((await change(PASSWORD, 'nuova-password')).status, 200);
+  assert.equal((await c.call('GET', '/api/me')).status, 200, 'la sessione in uso resta attiva');
+  assert.equal((await other.call('GET', '/api/me')).status, 401);
+  assert.equal((await login(new Client(), 'ugo')).status, 401);
+  assert.equal((await login(new Client(), 'ugo', 'nuova-password')).status, 200);
+});
+
+test('reimpostazione admin: sblocca, disconnette e vale solo per gli admin', async () => {
+  const c = await register('vera');
+  const other = await register('walter');
+  const admin = await adminClient();
+  const path = `/api/admin/users/${c.id}/password`;
+  for (let i = 0; i < 3; i++) await login(new Client('198.51.100.20'), 'vera', 'errata');
+  assert.equal((await login(new Client(), 'vera')).status, 423);
+  assert.equal((await other.call('POST', path, { password: 'nuova-password' })).status, 403);
+  assert.equal((await admin.call('POST', path, { password: 'corta' })).status, 400);
+  await admin.ok('POST', path, { password: 'nuova-password' });
+  assert.equal((await c.call('GET', '/api/me')).status, 401);
+  assert.equal((await login(new Client(), 'vera')).status, 401);
+  assert.equal((await login(new Client(), 'vera', 'nuova-password')).status, 200);
+  const me = await admin.ok('GET', '/api/me');
+  assert.equal((await admin.call('POST', `/api/admin/users/${me.id}/password`, { password: 'nuova-password' })).status, 400);
+});

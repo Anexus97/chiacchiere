@@ -35,6 +35,18 @@ form.onsubmit = async (e) => {
   } catch (err) { setStatus(err.message, true); }
 };
 
+$('password').onsubmit = async (e) => {
+  e.preventDefault();
+  const { currentPassword, newPassword, repeat } = Object.fromEntries(new FormData(e.target));
+  const show = (message, isError) => setStatus(message, isError, 'password-status');
+  if (newPassword !== repeat) { show('Le due nuove password non coincidono.', true); return; }
+  try {
+    await api('/me/password', { method: 'POST', body: { currentPassword, newPassword } });
+    $('password').reset();
+    show('Password cambiata. Gli altri dispositivi sono stati disconnessi.');
+  } catch (err) { show(err.message, true); }
+};
+
 $('delete').onsubmit = async (e) => {
   e.preventDefault();
   $('delete-error').textContent = '';

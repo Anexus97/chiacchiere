@@ -60,6 +60,14 @@ function closeStreams(userId, session) {
   }
 }
 
+// Chiude tutte le sessioni dell'utente, tranne quella eventualmente indicata.
+async function endSessions(userId, keep = '') {
+  await query('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [userId, keep]);
+  for (const stream of streams.get(userId) || []) {
+    if (stream.session !== keep) stream.res.end();
+  }
+}
+
 /* ---------- Utenti ---------- */
 
 async function createUser({ email, nickname, password, isAdmin = false }) {
@@ -167,10 +175,11 @@ api.post('/login', async (req, res) => {
   // inviarne molti insieme non permette di superare il limite.
   const minutesLocked = await transaction(async (q) => {
     const [row] = await q(
-      `SELECT ceil(extract(epoch FROM locked_until - now()) / 60)::int AS minutes
+      `SELECT password_hash, ceil(extract(epoch FROM locked_until - now()) / 60)::int AS minutes
        FROM users WHERE id = $1 FOR UPDATE`, [user.id]);
     if (!row) return 0;
     if (row.minutes > 0) return row.minutes;
+    if (row.password_hash !== user.password_hash) fail(401, wrong); // cambiata nel frattempo
     if (correct) {
       await q('DELETE FROM login_failures WHERE user_id = $1 AND ip = $2', [user.id, ip]);
       await q('UPDATE users SET locked_until = NULL WHERE id = $1', [user.id]);
@@ -251,6 +260,17 @@ api.patch('/me', async (req, res) => {
     if (err.code === '23505') fail(409, 'Questo nickname è già in uso.');
     throw err;
   }
+  res.json({ ok: true });
+});
+
+api.post('/me/password', async (req, res) => {
+  const current = req.body?.currentPassword;
+  const password = validPassword(req.body?.newPassword);
+  if (typeof current !== 'string' || !(await verifyPassword(current.slice(0, 200), req.user.password_hash))) {
+    fail(403, 'La password attuale non è corretta.');
+  }
+  await query('UPDATE users SET password_hash = $2 WHERE id = $1', [req.user.id, await hashPassword(password)]);
+  await endSessions(req.user.id, req.user.session);
   res.json({ ok: true });
 });
 
@@ -467,6 +487,21 @@ admin.post('/users/:id/unlock', async (req, res) => {
     if (!rows.length) fail(404, 'Utente non trovato.');
     await q('DELETE FROM login_failures WHERE user_id = $1', [userId]);
   });
+  res.json({ ok: true });
+});
+
+// Imposta una nuova password, sblocca l'utente e lo disconnette da tutti i dispositivi.
+admin.post('/users/:id/password', async (req, res) => {
+  const userId = id(req.params.id);
+  if (userId === req.user.id) fail(400, 'Per cambiare la tua password usa la pagina Impostazioni.');
+  const hash = await hashPassword(validPassword(req.body?.password));
+  await transaction(async (q) => {
+    const rows = await q(
+      'UPDATE users SET password_hash = $2, locked_until = NULL WHERE id = $1 RETURNING id', [userId, hash]);
+    if (!rows.length) fail(404, 'Utente non trovato.');
+    await q('DELETE FROM login_failures WHERE user_id = $1', [userId]);
+  });
+  await endSessions(userId);
   res.json({ ok: true });
 });
 
