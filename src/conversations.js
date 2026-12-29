@@ -170,8 +170,25 @@ export async function unread(userId) {
     'SELECT count(*)::int AS requests FROM friendships WHERE addressee_id = $1 AND NOT accepted AND NOT seen', [userId]);
   return { count: rows.reduce((sum, r) => sum + r.n, 0), chats: rows.map((r) => r.id), requests };
 }
+// Che cosa mostrare nelle notifiche. I messaggi sono cifrati: li decifra il dispositivo.
+// fresh: appena arrivato, da annunciare anche se il dispositivo non ricorda che cosa ha già mostrato.
 router.get('/push/unread', async (req, res) => {
-  res.json({ ...await unread(req.user.id), ...(takeTest(req.user.session) && { test: true }) });
+  const [summary, messages, from] = await Promise.all([
+    unread(req.user.id),
+    query(
+      `SELECT ${MESSAGE}, m.created_at > now() - interval '2 minutes' AS fresh FROM conversation_members me
+       JOIN conversations c ON c.id = me.conversation_id JOIN messages m ON ${VISIBLE}
+       WHERE me.user_id = $1 AND ${ACCESS} AND m.owner_id IS NULL AND m.id > me.last_read_id AND m.sender_id <> $1
+       ORDER BY m.id DESC LIMIT 20`, [req.user.id]),
+    query(
+      `SELECT f.id, u.nickname, f.created_at > now() - interval '2 minutes' AS fresh
+       FROM friendships f JOIN users u ON u.id = f.requester_id
+       WHERE f.addressee_id = $1 AND NOT f.accepted AND NOT f.seen ORDER BY f.id DESC LIMIT 20`, [req.user.id]),
+  ]);
+  res.json({
+    ...summary, messages, from, me: { id: req.user.id, publicKey: req.user.public_key },
+    ...(takeTest(req.user.session) && { test: true }),
+  });
 });
 
 /* ---------- Gruppi ---------- */

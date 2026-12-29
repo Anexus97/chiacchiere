@@ -523,7 +523,14 @@ api.use(() => fail(404, 'Risorsa non trovata.'));
 /* ---------- Pagine ---------- */
 
 app.get('/friends', (req, res) => res.redirect('/rubrica')); // vecchio indirizzo
-app.use(express.static(path.join(import.meta.dirname, '../public'), { extensions: ['html'], cacheControl: false }));
+// Il service worker decifra i messaggi da mostrare nelle notifiche con lo stesso codice delle pagine. Non tutti
+// i browser gli permettono di importare moduli, quindi lo riceve in un file unico.
+const PUBLIC = path.join(import.meta.dirname, '../public');
+const parts = await Promise.all(['js/crypto.js', 'js/keystore.js', 'js/media.js', 'js/session.js', 'sw.js']
+  .map((file) => fs.readFile(path.join(PUBLIC, file), 'utf8')));
+const worker = `'use strict';\n(() => {\n${parts.join('\n').replace(/^import [^;]*;$/gm, '').replace(/^export /gm, '')}\n})();\n`;
+app.get('/sw.js', (req, res) => res.set('Cache-Control', 'no-cache').type('text/javascript').send(worker));
+app.use(express.static(PUBLIC, { extensions: ['html'], cacheControl: false }));
 app.use((req, res) => res.redirect('/'));
 
 app.use((err, req, res, next) => {

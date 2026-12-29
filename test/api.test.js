@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import * as c from '../public/js/crypto.js';
 import { ChatSession } from '../public/js/session.js';
 import { exportChats, importChats } from '../public/js/archive.js';
@@ -318,6 +319,14 @@ test('PWA: manifesto, icone e service worker', async () => {
   for (const [, path] of worker.data.toString().match(/FILES = \[(.*?)\]/)[1].matchAll(/'(.*?)'/g)) {
     assert.equal((await guest.call('GET', path)).status, 200, path);
   }
+  // È un file unico, senza moduli: deve avviarsi così com'è e reagire a tutti gli eventi.
+  const events = [];
+  const self = { addEventListener: (name) => events.push(name) };
+  vm.runInNewContext(worker.data.toString(), { self, crypto: globalThis.crypto, TextEncoder, indexedDB: { open: () => ({}) } });
+  assert.deepEqual(events.sort(), ['activate', 'fetch', 'install', 'message', 'notificationclick', 'push']);
+  for (const [, path] of worker.data.toString().matchAll(/'(\/icons\/[^']+)'/g)) {
+    assert.equal((await guest.call('GET', path)).status, 200, path);
+  }
 });
 
 test('il logout chiude la sessione', async () => {
@@ -500,6 +509,7 @@ test('notifiche push: firma valida, nessun contenuto e solo verso i servizi noti
   const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
   const request = pushRequest(endpoint, 'https://chat.example.com', keys);
   assert.equal(request.body, undefined);
+  assert.equal(request.headers.Topic, undefined, 'con un argomento fisso Google trattiene gli avvisi ravvicinati');
   const [, jwt, k] = /^vapid t=(.+), k=(.+)$/.exec(request.headers.Authorization);
   assert.equal(k, keys.publicKey);
   const point = Buffer.from(k, 'base64url');
@@ -533,10 +543,19 @@ test('notifiche push: iscrizione e riassunto dei messaggi non letti', async () =
   assert.equal((await put(`https://fcm.googleapis.com/fcm/send/${run}`)).status, 200, 'ripetibile');
   await b.ok('DELETE', '/api/push');
   assert.equal((await b.call('POST', '/api/push/test')).status, 409, 'prova senza iscrizione');
-  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 0, chats: [], requests: 0 });
-  await a.session.send(chat, 'uno');
-  await a.session.send(chat, 'due');
-  assert.deepEqual(await b.ok('GET', '/api/push/unread'), { count: 2, chats: [chat], requests: 0 });
+  const unread = async (u) => {
+    const { count, chats, requests, messages } = await u.ok('GET', '/api/push/unread');
+    assert.ok(messages.every((m) => m.ciphertext && !m.legacy), 'solo dati cifrati');
+    return { count, chats, requests, ids: messages.map((m) => m.id) };
+  };
+  assert.deepEqual(await unread(b), { count: 0, chats: [], requests: 0, ids: [] });
+  const one = await a.session.send(chat, 'uno');
+  const two = await a.session.send(chat, 'due');
+  assert.deepEqual(await unread(b), { count: 2, chats: [chat], requests: 0, ids: [two.id, one.id] });
+  await b.session.load();
+  const news = await b.ok('GET', '/api/push/unread');
+  assert.deepEqual([news.me.id, news.messages[0].fresh, (await b.session.decrypt(news.messages[0])).text], [b.id, true, 'due']);
+  assert.deepEqual((await d.ok('GET', '/api/push/unread')).messages, []);
   assert.equal((await a.ok('GET', '/api/push/unread')).count, 0, 'i propri messaggi non contano');
   assert.equal((await d.ok('GET', '/api/push/unread')).count, 0, 'gli altri non vedono nulla');
   await b.ok('POST', `/api/conversations/${chat}/read`);
@@ -548,6 +567,7 @@ test('notifiche push: le richieste di amicizia contano finché non si guardano',
   const requests = async (u) => (await u.ok('GET', '/api/push/unread')).requests;
   await a.ok('POST', '/api/friends', { user: nick('rich2') });
   assert.deepEqual([await requests(a), await requests(b), await requests(d)], [0, 1, 0], 'solo per chi la riceve');
+  assert.deepEqual((await b.ok('GET', '/api/push/unread')).from.map((r) => r.nickname), [nick('rich1')]);
   await a.ok('POST', '/api/friends/seen');
   assert.equal(await requests(b), 1, 'chi la invia non può segnarla come vista');
   await b.ok('POST', '/api/friends/seen');

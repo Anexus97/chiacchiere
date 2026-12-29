@@ -30,8 +30,8 @@ export function pushRequest(endpoint, contact, keys, now = Date.now()) {
     method: 'POST',
     headers: {
       Authorization: `vapid t=${content}.${signature}, k=${keys.publicKey}`,
+      // Niente "Topic": Google consegna solo una ventina di avvisi ravvicinati con lo stesso argomento, poi li trattiene.
       TTL: '86400', Urgency: 'high',
-      Topic: 'messaggi', // a dispositivo spento resta in attesa un solo avviso
     },
   };
 }

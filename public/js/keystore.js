@@ -35,6 +35,7 @@ export const forgetOthers = (userId) => run('readwrite', (s) => {
 export const forgetEverything = (me) => run('readwrite', (s) => {
   s.delete(`chiave:${me}`);
   s.delete(`avvisi:${me}`);
+  s.delete(`annunciati:${me}`);
   return s.delete(IDBKeyRange.bound(`noti:${me}:`, `noti:${me}:\uffff`));
 });
 export const pinsFor = (me) => ({
@@ -43,3 +44,7 @@ export const pinsFor = (me) => ({
 });
 export const loadWarnings = async (me) => (await get(`avvisi:${me}`)) || [];
 export const saveWarnings = (me, list) => set(`avvisi:${me}`, list);
+
+// Messaggi e richieste per cui questo dispositivo ha già mostrato una notifica.
+export const loadAnnounced = (me) => get(`annunciati:${me}`);
+export const saveAnnounced = (me, value) => set(`annunciati:${me}`, value);

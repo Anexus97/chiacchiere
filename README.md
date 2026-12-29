@@ -206,21 +206,26 @@ Senza connessione compare solo un avviso: messaggi e codice dell'app non vengono
 Ogni utente le attiva da *Impostazioni → Notifiche*, su ciascun dispositivo. Su iPhone e iPad (iOS 16.4 o successivo) bisogna prima aggiungere l'app alla schermata Home e aprirla da lì.
 
 - Arrivano per i nuovi messaggi e per le richieste di amicizia.
-- L'avviso dice solo quanti ce ne sono: mai da chi arrivano o che cosa dicono.
-- Parte dopo 2 secondi, e solo se nel frattempo il messaggio o la richiesta non sono già stati visti.
+- Ogni messaggio ha la sua notifica, con chi scrive, l'inizio del testo e un simbolo per foto, video, audio o documento. Nei gruppi compaiono sia il gruppo sia chi scrive. Se se ne accumulano più di 5, i più vecchi sono riassunti in una sola.
+- L'avviso parte in meno di un secondo, e solo se nel frattempo il messaggio o la richiesta non sono già stati visti. Quando si legge una chat, le sue notifiche spariscono.
+- Se il servizio di notifiche del browser non è disponibile, gli avvisi arrivano comunque finché l'app è aperta, anche in un'altra scheda.
+- L'anteprima può comparire anche a schermo bloccato: per nasconderla si usano le impostazioni di notifica del telefono o del computer.
+- La prima attivazione su un browser può richiedere fino a un minuto: dipende dal suo servizio di notifiche.
 - Uscendo dall'account le notifiche si fermano; riprendono al nuovo accesso.
 - Non c'è nulla da configurare: le chiavi si creano al primo avvio e stanno nel database, quindi anche nei backup.
 
-**Che cosa passa all'esterno:** gli avvisi arrivano ai dispositivi tramite il servizio del browser (Google, Apple, Mozilla o Microsoft), che riceve un segnale vuoto. Può quindi sapere quando un dispositivo viene avvisato e da quale sito, ma non da chi né che cosa c'è scritto. Il server deve poter uscire su internet in HTTPS (porta 443).
+**Che cosa passa all'esterno:** gli avvisi arrivano ai dispositivi tramite il servizio del browser (Google, Apple, Mozilla o Microsoft), che riceve un segnale vuoto. Il dispositivo chiede poi al server i messaggi, ancora cifrati, e li decifra da solo: né quel servizio né il server ne vedono il contenuto. Il servizio può quindi sapere quando un dispositivo viene avvisato e da quale sito, ma non da chi né che cosa c'è scritto. Il server deve poter uscire su internet in HTTPS (porta 443).
 
 ### Se le notifiche non arrivano
 
 Sul dispositivo interessato apri *Impostazioni → Notifiche* e premi **Invia una notifica di prova**.
 
 - **Il pulsante non c'è:** le notifiche non sono attive su quel dispositivo. Premi *Attiva le notifiche*; su iPhone e iPad l'app va aperta dalla schermata Home.
+- **"Le notifiche arrivano solo mentre Chiacchiere è aperta":** il servizio push non funziona su quel browser o dal server; il motivo è scritto subito dopo.
+- **Il permesso risulta bloccato:** clicca l'icona a sinistra dell'indirizzo, consenti le notifiche e ricarica. In incognito non sono disponibili.
 - **Compare "non raggiungibile":** il server non riesce a uscire su internet. Controlla firewall e DNS del server.
 - **Compare "ha risposto" con un numero:** il servizio di notifiche ha rifiutato l'invio e il messaggio ne dice il motivo.
-- **La prova risulta inviata ma non si vede nulla:** le blocca il dispositivo. Controlla i permessi di notifica dell'app, "Non disturbare" e, su Android, il risparmio energetico.
+- **La prova risulta arrivata ma non si vede nulla:** le nasconde il dispositivo. Controlla i permessi di notifica dell'app, "Non disturbare" e, su Android, il risparmio energetico.
 - **La prova arriva, i messaggi no:** probabilmente la chat è aperta in primo piano su un altro dispositivo con lo stesso account, che li segna subito come letti.
 
 ## Pannello di amministrazione

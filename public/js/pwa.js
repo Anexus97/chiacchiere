@@ -1,7 +1,7 @@
 // Installazione come app sul telefono o sul computer.
 import { $ } from './common.js';
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // push.js ne spiega gli errori
 
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let prompt = null; // offerta del browser (Chrome, Edge, Android)

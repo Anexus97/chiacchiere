@@ -1,5 +1,6 @@
 // Notifiche push: un'iscrizione per ogni sessione, quindi per ogni dispositivo collegato.
 // Quando la sessione finisce (uscita, cambio password, disconnessione) sparisce anche l'iscrizione.
+import dns from 'node:dns';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import express from 'express';
@@ -7,11 +8,13 @@ import { query } from './db.js';
 import { fail, limitByUser } from './http.js';
 import { validEndpoint, newPushKeys, pushRequest } from './webpush.js';
 
-const DELAY = 2000; // raggruppa i messaggi ravvicinati e dà il tempo di leggerli a chi ha la chat aperta
+const DELAY = 700; // raggruppa i messaggi ravvicinati e dà il tempo di leggerli a chi ha la chat aperta
 let keys;
 // Se il server ha un IPv6 che non funziona, Node passa a IPv4 solo dopo questo tempo: il quarto di secondo
 // predefinito non basta sulle reti lente e la connessione fallirebbe del tutto.
 net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
+// E provando prima IPv4 non si perde quel tempo a ogni avviso.
+dns.setDefaultResultOrder('ipv4first');
 
 export async function setupPush() {
   const fresh = newPushKeys();

@@ -1,7 +1,9 @@
 import { $, el, api, start, setStatus } from './common.js';
 import './pwa.js';
+import { watchNews } from './push.js';
 
-const { events } = await start();
+const { me, events } = await start();
+watchNews(events, me);
 
 async function run(action, message) {
   try { await action(); setStatus(message); } catch (err) { setStatus(err.message, true); }
