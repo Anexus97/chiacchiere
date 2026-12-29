@@ -198,3 +198,8 @@ dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 #media-list p { overflow-wrap: anywhere; }
 #media-list input { width: 100%; }
 .offer { display: grid; gap: .6rem; margin: 0 .5rem 1rem; padding: .8rem; background: var(--selected); border-radius: 10px; }
+
+.media .document { display: flex; align-items: center; gap: .7rem; text-align: left; padding: .5rem .7rem; }
+.media .document img { width: 2.6rem; height: 2.6rem; flex: none; }
+.media .document span { min-width: 0; overflow-wrap: anywhere; }
+.media .document small { text-align: left; }

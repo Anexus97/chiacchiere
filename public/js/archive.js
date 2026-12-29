@@ -1,6 +1,6 @@
 // Esportazione e importazione: avvengono nel browser, l'unico posto in cui i messaggi sono leggibili.
 import { createZip, openZip } from './zip.js';
-import { detectType, EXTENSIONS } from './media.js';
+import { detectType, shortName, EXTENSIONS } from './media.js';
 
 const MANIFEST = 'chiacchiere.json';
 const MAX_MANIFEST = 50_000_000;
@@ -29,7 +29,7 @@ async function* exportEntries(session, chats, progress) {
         message.media = { name: m.media.name };
         const data = await session.download(m).catch((err) => { if (err.status === 404) return null; throw err; });
         if (data) {
-          message.media.file = `media/${String(++files).padStart(5, '0')}.${EXTENSIONS[detectType(data)] || 'bin'}`;
+          message.media.file = `media/${String(++files).padStart(5, '0')}.${EXTENSIONS[detectType(data, m.media.name)] || 'bin'}`;
           yield { name: message.media.file, data };
         }
         content = `[${message.media.file || 'file non disponibile'}] ${m.media.name}${m.text ? ` - ${m.text}` : ''}`;
@@ -65,7 +65,7 @@ function readMessage(raw, contact, user) {
     reply: UUID.test(raw.reply) ? raw.reply : undefined,
     from: clean(raw.from).slice(0, 60) || (raw.mine ? user : contact),
     media: raw.media && typeof raw.media === 'object'
-      ? { name: clean(raw.media.name).slice(0, 200) || 'file', file: clean(raw.media.file) } : null,
+      ? { name: shortName(clean(raw.media.name)) || 'file', file: clean(raw.media.file) } : null,
   };
 }
 async function readManifest(zip) {
@@ -106,7 +106,7 @@ async function importInto(session, zip, chat, messages, progress) {
     let file;
     if (m.media && zip.has(m.media.file)) {
       const data = await zip.read(m.media.file, session.me.maxUploadMb * 1024 * 1024);
-      const type = detectType(data);
+      const type = detectType(data, m.media.name);
       if (!type) throw new Error('Il file contiene un allegato di formato non supportato.');
       const upload = await session.upload(chat.id, data);
       file = upload.file;

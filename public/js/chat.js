@@ -4,7 +4,7 @@ import { syncPush, offerPush, watchNews } from './push.js';
 import { securityCode } from './crypto.js';
 import { pinsFor, loadWarnings, saveWarnings } from './keystore.js';
 import { ChatSession } from './session.js';
-import { detectType, downloadName, mediaLabel } from './media.js';
+import { detectType, downloadName, mediaLabel, mediaCaption, isDocument, UNSUPPORTED } from './media.js';
 import { exportChats, importChats, importSummary } from './archive.js';
 
 const { me, events, privateKey } = await start();
@@ -36,7 +36,7 @@ const chatOf = (id) => session.chats.find((c) => c.id === id);
 
 function summary(m) {
   if (m.error) return 'Messaggio non leggibile';
-  return m.media ? mediaLabel(m.media.type) + (m.text ? `: ${m.text}` : '') : m.text;
+  return m.media ? [mediaLabel(m.media.type), mediaCaption(m.media, m.text)].filter(Boolean).join(': ') : m.text;
 }
 function preview(chat) {
   const m = chat.last;
@@ -101,8 +101,9 @@ function mediaNode(m) {
     box.replaceChildren(el('span', {}, 'Decifro…'));
     try {
       const bytes = await session.download(m);
-      const type = detectType(bytes); // mai fidarsi del tipo dichiarato
+      const type = detectType(bytes, m.media.name); // mai fidarsi del tipo dichiarato
       if (!type) throw new Error('formato non riconosciuto');
+      if (isDocument(type)) { box.replaceChildren(documentNode(m)); return; } // dichiarato come foto, ma non lo è
       if (m.chatId !== current) return;
       m.blob = new Blob([bytes], { type });
       const url = URL.createObjectURL(m.blob);
@@ -115,9 +116,23 @@ function mediaNode(m) {
       box.replaceChildren(el('button', { onclick: load }, `File non disponibile (${err.message || 'errore'}). Riprova`));
     }
   };
-  if (m.media.type?.startsWith('image/')) load();
+  // I documenti si scaricano soltanto: aperti qui, potrebbero contenere codice che agisce sulla chat.
+  if (isDocument(m.media.type)) box.append(documentNode(m));
+  else if (m.media.type?.startsWith('image/')) load();
   else box.append(el('button', { onclick: load }, `Apri ${mediaLabel(m.media.type).toLowerCase()} · ${formatBytes(m.media.size)}`));
   return box;
+}
+function documentNode(m) {
+  const name = downloadName(m.media.name, m.media.type);
+  const detail = `${name.split('.').pop().toUpperCase()} · ${formatBytes(m.media.size)}`;
+  const info = el('small', {}, detail);
+  const button = el('button', { className: 'document', title: 'Scarica documento', onclick: async () => {
+    button.disabled = true;
+    info.textContent = 'Scarico…';
+    try { await downloadMedia(m); info.textContent = detail; } catch (err) { info.textContent = `Non disponibile (${err.message}). Riprova`; }
+    button.disabled = false;
+  } }, el('img', { src: '/icons/tipo-documento.png', alt: '' }), el('span', {}, el('span', {}, name), info));
+  return button;
 }
 function footer(m) {
   let state = '';
@@ -244,7 +259,7 @@ $('messages').addEventListener('scroll', () => $('menu').hidePopover());
 async function downloadMedia(m) {
   if (!m.blob) {
     const bytes = await session.download(m);
-    const type = detectType(bytes);
+    const type = detectType(bytes, m.media.name);
     if (!type) throw new Error('Formato del file non riconosciuto.');
     m.blob = new Blob([bytes], { type });
   }
@@ -467,8 +482,8 @@ async function chooseFiles(files) {
   const chosen = [];
   for (const file of files) {
     if (file.size > me.maxUploadMb * 1024 * 1024) throw new Error(`${file.name} supera il limite di ${me.maxUploadMb} MB.`);
-    const type = detectType(new Uint8Array(await file.slice(0, 4096).arrayBuffer()));
-    if (!type) throw new Error(`${file.name}: formato non supportato. Puoi inviare JPEG, PNG, GIF, WebP, MP4, WebM, MP3, M4A, OGG e WAV.`);
+    const type = detectType(new Uint8Array(await file.slice(0, 4096).arrayBuffer()), file.name);
+    if (!type) throw new Error(`${file.name}: ${UNSUPPORTED}`);
     chosen.push({ file, type });
   }
   if (chat !== current || $('media').open) return;

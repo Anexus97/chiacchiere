@@ -33,8 +33,8 @@
       <p id="editing" class="editing" hidden><span>Stai modificando un messaggio</span> <button type="button" id="edit-cancel" class="quiet">Annulla</button></p>
       <div id="replying" class="editing" hidden><span class="quote-text"><strong id="reply-name"></strong><span id="reply-text"></span></span> <button type="button" id="reply-cancel" class="quiet">Annulla</button></div>
       <form method="dialog" id="composer">
-        <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*" multiple hidden>
-        <button type="button" id="attach" class="quiet" title="Invia foto, video o audio">Foto</button>
+        <input type="file" id="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv" multiple hidden>
+        <button type="button" id="attach" class="quiet" title="Invia foto, video, audio o documenti">Allega</button>
         <textarea id="text" rows="1" maxlength="4000" placeholder="Scrivi un messaggio" aria-label="Messaggio"></textarea>
         <button class="primary" id="send">Invia</button>
       </form>
@@ -72,7 +72,7 @@
 <dialog id="info" aria-labelledby="info-title">
   <div class="stack">
     <h2 id="info-title"></h2>
-    <p class="muted">Messaggi, foto e nome del gruppo sono cifrati: li può leggere solo chi fa parte di questa chat.</p>
+    <p class="muted">Messaggi, file e nome del gruppo sono cifrati: li può leggere solo chi fa parte di questa chat.</p>
     <form method="dialog" id="rename" class="line"><label>Nome del gruppo <input name="name" required maxlength="60" autocomplete="off"></label><button>Rinomina</button></form>
     <h3 id="members-title"></h3>
     <ul id="members" class="rows"></ul>

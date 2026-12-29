@@ -13,10 +13,10 @@ Chat privata con cifratura end-to-end, da tenere sul proprio computer o server. 
 - Conferme di lettura, disattivabili da ogni utente
 - Modifica ed eliminazione dei messaggi inviati, eliminazione delle chat solo per sé o per tutti
 - Risposta a un messaggio, con citazione dell'originale
-- Invio e salvataggio di immagini, video e audio, anche incollati o trascinati, con anteprima e didascalia
+- Invio e salvataggio di immagini, video, audio e documenti (PDF, Word, Excel…), anche incollati o trascinati, con anteprima e didascalia
 - Esportazione e importazione delle chat, singole o tutte insieme
 - Impostazioni personali: nickname, dimensione del testo, sfondo delle chat
-- Spazio occupato, con i file multimediali inviati e ricevuti separati dal testo
+- Spazio occupato, con i file inviati e ricevuti separati dal testo
 - Blocco dell'utente per 1 ora dopo 3 login falliti dallo stesso IP
 - Eliminazione del proprio account
 - Cambio della propria password
@@ -263,7 +263,7 @@ L'amministratore non può leggere le chat degli altri. Nessuno può togliere il 
 
 **Eliminazione.** È definitiva, sia dalle Impostazioni (solo il proprio account, con la password) sia da parte dell'amministratore. Vengono cancellati profilo, chiavi, sessioni, amicizie, chat a due (anche per l'altra persona), messaggi nei gruppi e tutti i file. Email e nickname tornano liberi: chi si registra di nuovo parte da zero. Chi vuole conservare le chat deve esportarle **prima**. Non sono raggiungibili dalla cancellazione i backup del server, i file ZIP già esportati e le copie che altri membri di un gruppo hanno importato per sé. L'ultimo amministratore dell'app non può essere eliminato.
 
-**File.** Formati accettati: JPEG, PNG, GIF, WebP, MP4, MOV, WebM, MP3, M4A, OGG, WAV. Il formato viene riconosciuto dal contenuto, non dall'estensione. I file sono inviati come sono, quindi una foto può contenere la posizione in cui è stata scattata.
+**File.** Formati accettati: foto (JPEG, PNG, GIF, WebP), video (MP4, MOV, WebM), audio (MP3, M4A, OGG, WAV) e documenti (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV; non quelli con macro come DOCM). Il formato viene riconosciuto dal contenuto; l'estensione conta solo per distinguere documenti con la stessa struttura, come Word ed Excel. I documenti si possono solo scaricare, non aprire dentro l'app, e non vengono controllati da un antivirus: apri solo quelli di persone fidate. I file sono inviati come sono, quindi una foto può contenere la posizione in cui è stata scattata.
 
 **Esportazione e importazione.** Si può esportare una chat (da **Info**) o tutte (dalle Impostazioni) in un file ZIP con `chiacchiere.json`, usato per l'importazione, `media/` con i file e `leggibili/` con le chat in formato testo. **Lo ZIP non è cifrato.** I messaggi importati sono visibili solo a chi li importa, con l'etichetta "Importato", e non vengono duplicati. Le chat vengono abbinate per nickname o nome del gruppo e devono già esistere. Il file va usato senza ricomprimerlo. Se l'importazione si interrompe basta ripeterla.
 

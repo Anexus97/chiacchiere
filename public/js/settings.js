@@ -113,7 +113,7 @@ async function loadStorage() {
   const [text, sent, received] = [sum('text'), sum('mediaSent'), sum('mediaReceived')];
   $('totals').replaceChildren(...[
     ['Totale', text + sent + received], ['Messaggi di testo', text],
-    ['Multimediali inviati', sent], ['Multimediali ricevuti', received],
+    ['File inviati', sent], ['File ricevuti', received],
   ].map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, formatBytes(value)))));
   if (rows.length) {
     $('storage').replaceChildren(

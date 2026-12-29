@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import vm from 'node:vm';
 import * as c from '../public/js/crypto.js';
 import { ChatSession } from '../public/js/session.js';
+import { detectType, downloadName, shortName, mediaCaption } from '../public/js/media.js';
 import { exportChats, importChats } from '../public/js/archive.js';
 import { validEndpoint, newPushKeys, pushRequest } from '../src/webpush.js';
 import { createZip, openZip } from '../public/js/zip.js';
@@ -1076,4 +1077,42 @@ test('eliminazione e invii simultanei non lasciano la chat bloccata', async () =
   await b.session.send(chat, 'fine');
   assert.equal((await texts(a, chat)).at(-1), 'fine');
   assert.ok(!(await texts(b, chat)).includes('<illeggibile>'));
+});
+
+test('documenti: riconosciuti dal contenuto, rifiutati gli altri', () => {
+  const bytes = (s) => new Uint8Array(Buffer.from(s, 'latin1'));
+  const zip = bytes('PK\x03\x04aaaaaaaaaa');
+  const ole = bytes('\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1aaaaaaaa');
+  const kind = (data, name) => { const type = detectType(data, name); return type && downloadName(name, type); };
+  for (const [data, name, expected = name] of [
+    [bytes('%PDF-1.7 aaaa'), 'a.pdf'], [bytes('%PDF-1.7 aaaa'), 'fattura.exe', 'fattura.pdf'], [zip, 'A.DOCX', 'A.docx'], [zip, 'b.xlsx'], [zip, 'c.pptx'],
+    [zip, 'd.odt'], [ole, 'e.doc'], [ole, 'f.xls'], [bytes('{\\rtf1 aaaaaa'), 'g.rtf'], [bytes('ciao'), 'h.txt'], [bytes('a;b'), 'i.csv'],
+    [bytes('\xff\xfec\x00i\x00'), 'utf16.txt'], [PNG, 'finto.pdf', 'finto.png']]) assert.equal(kind(data, name), expected, name);
+  for (const [data, name] of [[zip, 'a.zip'], [zip, 'a.docm'], [zip, 'a.jar'], [ole, 'a.msi'], [bytes('MZ\x90\x00aaaaaaaaa'), 'a.txt'], [bytes('MZ\x90\x00aaaaaaaaa'), 'a.pdf'],
+    [bytes('<script>1</script>'), 'a.html'], [bytes('<svg></svg>aaaa'), 'a.svg'], [bytes('ciao'), 'senza'], [bytes(''), 'vuoto.txt']]) assert.equal(detectType(data, name), null, name);
+  const long = shortName(`${'x'.repeat(300)}.docx`);
+  assert.ok(long.length <= 200 && long.endsWith('.docx'));
+  assert.equal(mediaCaption({ type: 'application/pdf', name: 'conto\u202Efdp.exe' }, ''), 'conto_fdp.pdf', 'il nome mostrato non può ingannare');
+});
+
+test('documenti: inviati cifrati, esportati e importati intatti', async () => {
+  const [a, b] = await registerAll('doca', 'docb');
+  await befriend(a, b);
+  const chat = direct(a, b);
+  const pdf = new Uint8Array(Buffer.from(`%PDF-1.7 ${SECRET}`));
+  const note = new Uint8Array(Buffer.from(`${SECRET} perché`));
+  await a.session.send(chat, 'ecco', { name: 'conto.pdf', bytes: pdf });
+  await a.session.send(chat, '', { name: 'nota.txt', bytes: note });
+  await assert.rejects(a.session.send(chat, '', { name: 'x.zip', bytes: new Uint8Array(Buffer.from('PK\x03\x04aaaaaaaaaa')) }), denied(415));
+  const check = async (list) => {
+    assert.deepEqual(list.map((m) => [m.media.name, m.media.type]), [['conto.pdf', 'application/pdf'], ['nota.txt', 'text/plain']]);
+    assert.deepEqual([await b.session.download(list[0]), await b.session.download(list[1])], [pdf, note]);
+  };
+  await check(await read(b, chat));
+  assert.ok(!a.sent.join('\n').includes(SECRET));
+  const saved = await exportChats(b.session, b.session.chats);
+  await a.session.clear(chat, 'all');
+  await b.session.load();
+  assert.equal((await importChats(b.session, saved)).imported, 2);
+  await check(await read(b, chat));
 });

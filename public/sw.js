@@ -59,7 +59,8 @@ async function showMessage(session, m, options) {
   const chat = session.find(m.conversationId);
   const view = await session.decrypt(m, chat);
   const [label, icon] = view.media ? KINDS[view.media.type.split('/')[0]] || KINDS.other : [];
-  const text = view.text.length > 200 ? `${view.text.slice(0, 200)}…` : view.text;
+  const full = view.media ? mediaCaption(view.media, view.text) : view.text;
+  const text = full.length > 200 ? `${full.slice(0, 200)}…` : full;
   const body = view.error ? 'Nuovo messaggio' : [label, text].filter(Boolean).join(': ');
   await show(chat.isGroup ? chat.title : view.from, {
     body: chat.isGroup ? `${view.from}: ${body}` : body, ...(icon && { icon }),

@@ -3,7 +3,7 @@ import {
   randomBytes, toBase64, fromBase64, importAes, sealBytes, openBytes, sealJson, openJson,
   personalKey, wrapChatKey, unwrapChatKey,
 } from './crypto.js';
-import { detectType } from './media.js';
+import { detectType, shortName, UNSUPPORTED } from './media.js';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const problem = (message, status) => Object.assign(new Error(message), { status });
@@ -200,12 +200,12 @@ export class ChatSession {
     const payload = { text, reply };
     let file;
     if (bytes) {
-      const type = detectType(bytes);
-      if (!type) throw problem('Formato non supportato. Puoi inviare JPEG, PNG, GIF, WebP, MP4, WebM, MP3, M4A, OGG e WAV.', 415);
+      const type = detectType(bytes, name);
+      if (!type) throw problem(`${name}: ${UNSUPPORTED}`, 415);
       await this.rekey(chatId); // se la chat non può essere cifrata, si ferma prima di caricare
       const upload = await this.upload(chatId, bytes);
       file = upload.file;
-      payload.media = { name: name.slice(0, 200), type, key: upload.key };
+      payload.media = { name: shortName(name), type, key: upload.key };
     }
     return this.withKey(chatId, async (key, epoch) => {
       const ciphertext = await sealJson(key, payload, messageContext(chatId, epoch, this.me.id, uid));
