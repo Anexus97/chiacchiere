@@ -83,7 +83,7 @@ Per fermare tutto: `docker compose down`. I dati restano e li ritrovi al prossim
 | Il log dice `password authentication failed` | `DB_PASSWORD` è stata cambiata dopo il primo avvio: rimetti quella originale. Se non hai ancora dati da conservare, `docker compose down -v` **cancella tutto** e riparti da zero |
 | La pagina dice "Serve una connessione sicura" | Stai aprendo un indirizzo `http://` diverso da `localhost`: i browser permettono la cifratura solo in [HTTPS](#metterla-online) |
 | Ho cambiato `ADMIN_PASSWORD` in `.env` ma non funziona | Vale solo al primo avvio: la password si cambia dall'app |
-| L'account è bloccato | Dopo 3 password sbagliate si aspetta un'ora, oppure lo sblocca un amministratore dal pannello |
+| L'account è bloccato | Dopo 3 password sbagliate si aspetta un'ora, oppure lo sblocca un amministratore dal pannello. Se a essere bloccato è l'unico amministratore, vedi `ADMIN_UNLOCK` in [Come funziona nel dettaglio](#come-funziona-nel-dettaglio) |
 | Le notifiche non arrivano | Sul dispositivo apri *Impostazioni → Notifiche* e premi *Invia una notifica di prova*: vedi [Se le notifiche non arrivano](#se-le-notifiche-non-arrivano) |
 
 Per riavviare dopo una modifica: `docker compose up -d --wait`. Per leggere il log: `docker compose logs app`.
@@ -141,6 +141,7 @@ Tutti i valori stanno nel file `.env`, che Git ignora: non va mai pubblicato.
 | `APP_VERSION` | `latest` | Versione dell'immagine, per esempio `sha-1a2b3c4` |
 | `APP_PORT` | `8080` | Porta HTTP pubblicata |
 | `APP_BIND` | `0.0.0.0` | Indirizzo su cui pubblicare la porta. Con `127.0.0.1` è raggiungibile solo dallo stesso computer |
+| `ADMIN_UNLOCK` | `off` | Con `on`, all'avvio sblocca gli amministratori bloccati per troppe password sbagliate |
 | `TRUST_PROXY` | `1` | Numero di reverse proxy davanti all'app, `0` se non ce ne sono |
 | `MAX_UPLOAD_MB` | `25` | Dimensione massima di ogni file |
 | `MAX_STORAGE_MB` | `1000` | Spazio massimo per ogni utente: file inviati e chat importate |
@@ -241,6 +242,8 @@ L'amministratore non può leggere le chat degli altri. Nessuno può togliere il 
 ## Come funziona nel dettaglio
 
 **Blocco del login.** Tre password errate per lo stesso utente, dallo stesso IP e nell'arco di un'ora, bloccano quell'utente per un'ora da qualsiasi IP, anche con la password corretta. Un login riuscito azzera il conteggio di quell'IP. Le sessioni già aperte restano attive. Di conseguenza, chi conosce l'email di un utente può bloccarne l'accesso di proposito: l'amministratore può sbloccarlo subito.
+
+**Amministratore bloccato.** Vale la stessa regola. Per rientrare senza aspettare, nel file `.env` metti `ADMIN_UNLOCK=on` ed esegui `docker compose up -d` (un semplice riavvio non rilegge il file). All'avvio l'app sblocca tutti gli amministratori, senza cambiare password né messaggi. Dopo l'accesso rimetti `off`: se resta `on` il blocco funziona ancora, ma viene tolto a ogni riavvio.
 
 **Limiti contro gli abusi.** Per IP: 30 login ogni 5 minuti e 20 registrazioni all'ora. Per utente: 120 messaggi al minuto, 60 richieste di amicizia all'ora, 10 verifiche della password ogni 15 minuti, 30 esportazioni e 20 importazioni all'ora, 2 caricamenti simultanei. Gli indirizzi IPv6 della stessa rete /64 contano come uno solo. I contatori si azzerano al riavvio dell'app.
 

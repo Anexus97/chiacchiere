@@ -23,6 +23,8 @@ services:
       PGPASSWORD: ${DB_PASSWORD:?Imposta DB_PASSWORD nel file .env}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?Imposta ADMIN_EMAIL nel file .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Imposta ADMIN_PASSWORD nel file .env}
+      # "on" sblocca gli amministratori al prossimo avvio (vedi .env.example).
+      ADMIN_UNLOCK: "${ADMIN_UNLOCK:-off}"
       TRUST_PROXY: ${TRUST_PROXY:-1}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
       MAX_STORAGE_MB: ${MAX_STORAGE_MB:-1000}

@@ -559,6 +559,16 @@ if (!admins) {
   } catch (err) { throw new Error(`Amministratore iniziale non creato: ${err.message}`); }
   console.log('Amministratore iniziale creato.');
 }
+// Emergenza: un amministratore bloccato rientra senza aspettare. Vale solo all'avvio, così il blocco
+// continua a proteggere l'account anche se ci si dimentica la variabile attiva.
+const unlock = (process.env.ADMIN_UNLOCK || 'off').trim().toLowerCase();
+if (unlock === 'on') {
+  const unlocked = await transaction(async (q) => {
+    await q('DELETE FROM login_failures WHERE user_id IN (SELECT id FROM users WHERE is_admin)');
+    return q('UPDATE users SET locked_until = NULL WHERE is_admin AND locked_until > now() RETURNING id');
+  });
+  console.log(`ADMIN_UNLOCK=on: amministratori sbloccati: ${unlocked.length}. Ora rimetti ADMIN_UNLOCK=off.`);
+} else if (unlock !== 'off') console.warn('ADMIN_UNLOCK accetta solo "on" oppure "off": valore ignorato.');
 await deleteStaleUploads();
 setInterval(() => deleteStaleUploads().catch((err) => console.error(err)), 3600000).unref();
 const server = app.listen(PORT, () => console.log(`In ascolto sulla porta ${PORT}`));
